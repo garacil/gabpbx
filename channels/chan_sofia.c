@@ -9792,14 +9792,32 @@ static int sofia_answer(struct ast_channel *ast)
 		 * every dialog → a leg on another interface gets an unroutable Contact and the
 		 * dialog never completes. RFC 3261 §12.1.1/§8.1.1.8. */
 		char contact_buf[1024];	/* sized for an opaque GRUU Contact (RFC 5627), not just sip:user@host */
+		/* The connected party, as chan_sip puts it in every 200 OK it answers with: sip_answer ->
+		 * transmit_response_with_sdp(..., rpid=TRUE) -> add_rpid (chan_sip.c:11942), Remote-Party-ID
+		 * (party=called) or P-Asserted-Identity as the account's sendrpid says. draft-ietf-sip-privacy-04
+		 * section 7.4: the UAS SHOULD identify the party reached in its first non-100 response, and again
+		 * when that party changed; the To of a response cannot change (RFC 3261 section 8.2.6.2). A call
+		 * pickup sets the picker's connected line to the caller before it answers (ast_do_pickup) and
+		 * sends no provisional, so this 200 is the only place where the picker learns who it is talking
+		 * to. As add_rpid, nothing without a connected number (sofia_add_rpid would otherwise fall back
+		 * to the account's own identity). An update latched before the answer for a 180/183 goes here. */
+		char rpid_buf[512] = "";
+		ast_mutex_lock(&pvt->lock);
+		pvt->connectedline_pending = 0;
+		ast_mutex_unlock(&pvt->lock);
 		/* reload-UAF: hold peer->lock across sofia_build_contact (reads freeable
-		 * fromuser); pure formatting on the answer thread. */
+		 * fromuser) and sofia_add_rpid (reads sendrpid, fromdomain); pure formatting on the answer thread. */
 		if (pvt->peer) ast_mutex_lock(&pvt->peer->lock);
 		sofia_build_contact(pvt, contact_buf, sizeof(contact_buf));
+		if (pvt->owner && pvt->owner->connected.id.number.valid
+				&& !ast_strlen_zero(pvt->owner->connected.id.number.str)) {
+			sofia_add_rpid(pvt, rpid_buf, sizeof(rpid_buf));
+		}
 		if (pvt->peer) ast_mutex_unlock(&pvt->peer->lock);
 		if (sofia_generate_sdp(pvt, sdp_buf, sizeof(sdp_buf), 1 /* answer */)) {
 			nua_respond(pvt->nh, SIP_200_OK,
 				TAG_IF(!ast_sockaddr_isnull(&pvt->ourip), SIPTAG_CONTACT_STR(contact_buf)),
+				TAG_IF(rpid_buf[0], SIPTAG_HEADER_STR(rpid_buf)),
 				TAG_IF(st_seconds >= 0, NUTAG_SESSION_TIMER(st_seconds)),
 				TAG_IF(st_min_se > 0, NUTAG_MIN_SE(st_min_se)),
 				TAG_IF(st_refresher >= 0, NUTAG_SESSION_REFRESHER(st_refresher)),
@@ -9809,6 +9827,7 @@ static int sofia_answer(struct ast_channel *ast)
 		} else {
 			nua_respond(pvt->nh, SIP_200_OK,
 				TAG_IF(!ast_sockaddr_isnull(&pvt->ourip), SIPTAG_CONTACT_STR(contact_buf)),
+				TAG_IF(rpid_buf[0], SIPTAG_HEADER_STR(rpid_buf)),
 				TAG_IF(st_seconds >= 0, NUTAG_SESSION_TIMER(st_seconds)),
 				TAG_IF(st_min_se > 0, NUTAG_MIN_SE(st_min_se)),
 				TAG_IF(st_refresher >= 0, NUTAG_SESSION_REFRESHER(st_refresher)),

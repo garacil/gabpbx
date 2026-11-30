@@ -658,6 +658,12 @@ srvlookup=yes
 ;                   no    - no PAI / no RPID (chan_sip default)
 ;                   pai   - emit P-Asserted-Identity (RFC 3325)
 ;                   rpid  - emit Remote-Party-ID (legacy RFC draft)
+;                 Where it goes, as in chan_sip: the INVITE (the caller), a 180/183
+;                 (the party being called, after a change), the 200 OK that answers
+;                 a call (the party it is connected to: after a call pickup, the
+;                 caller), and a re-INVITE when that party changes mid-call. Only
+;                 when the channel has a connected number; a prohibited presentation
+;                 is sent as privacy=full (RPID) or anonymous (PAI) with Privacy: id.
 ; trustrpid     - trust inbound PAI / RPID and apply caller-id from them.
 ;                 Default: no. Set yes only for trusted upstream proxies / SBCs.
 ;
