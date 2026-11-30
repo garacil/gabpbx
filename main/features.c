@@ -7596,6 +7596,20 @@ int ast_do_pickup(struct ast_channel *chan, struct ast_channel *target)
 	ast_party_connected_line_init(&connected_caller);
 	ast_party_connected_line_copy(&connected_caller, &target->connected);
 	ast_channel_unlock(target);/* The pickup race is avoided so we do not need the lock anymore. */
+	/* The phone that picks the call up is told who is calling: the caller's number, never a name the
+	 * dialplan gave the call. An inbound call is often tagged with the name of the company or line it
+	 * came in on, a label for the phones that ring, and a phone that picks the call up shows the name
+	 * first: it showed the label instead of the caller. The number becomes the name as well, so every
+	 * channel driver presents it (chan_sip's add_rpid and chan_sofia's sofia_add_rpid both put the name
+	 * in the display part of Remote-Party-ID / P-Asserted-Identity). A caller without a number keeps what
+	 * the ringing channel had. */
+	if (connected_caller.id.number.valid && !ast_strlen_zero(connected_caller.id.number.str)) {
+		ast_party_name_free(&connected_caller.id.name);
+		ast_party_name_init(&connected_caller.id.name);
+		connected_caller.id.name.str = ast_strdup(connected_caller.id.number.str);
+		connected_caller.id.name.presentation = connected_caller.id.number.presentation;
+		connected_caller.id.name.valid = 1;
+	}
 	connected_caller.source = AST_CONNECTED_LINE_UPDATE_SOURCE_ANSWER;
 	if (ast_channel_connected_line_macro(NULL, chan, &connected_caller, 0, 0)) {
 		ast_channel_update_connected_line(chan, &connected_caller, NULL);
