@@ -1,3 +1,26 @@
+## 1.9.35 — a phone that picks up a call is told who the caller is
+
+`chan_sofia.so` changes; the core (`gabpbx`) only gets the new version string. Sofia-SIP stays at `v2.1.1`.
+
+### Fixed
+
+- **The `200 OK` that answers a call carries the connected party, as in `chan_sip`.** A call pickup (`*8`,
+  `PickupChan`, a directed pickup) gives the picking phone's channel the caller's identity before it answers it. With
+  no `180` or `183` in between, `chan_sofia` sent that identity nowhere: its `200 OK` had no `Remote-Party-ID` or
+  `P-Asserted-Identity`, the `To` of a response cannot change (RFC 3261 §8.2.6.2), and the phone kept showing what it
+  dialled, the pickup code, instead of the caller. `chan_sip` puts the connected party in every `200 OK` it answers a
+  call with, and so does `chan_sofia` now, for an account with `sendrpid`: `Remote-Party-ID` with `party=called`, or
+  `P-Asserted-Identity`, as `sendrpid` says; a caller whose presentation is prohibited goes as `privacy=full`
+  (`Remote-Party-ID`) or anonymous (`P-Asserted-Identity`), with `Privacy: id` (RFC 3323, RFC 3325 §9.3). Nothing is
+  added when the channel has no connected number. The Remote-Party-ID draft (draft-ietf-sip-privacy-04 §7.4) asks the
+  answering side to identify the party reached in its first non-100 response, and again when that party changed;
+  RFC 3325 §9.1 lists `P-Asserted-Identity` for responses too.
+
+### Upgrading
+
+Replace `chan_sofia.so` and `gabpbx`, and restart; there is nothing to configure. Accounts with `sendrpid` now also
+receive the identity header in the `200 OK` of the calls they place, as they did with `chan_sip`.
+
 ## 1.9.34 — a BLF or presence key watching an extension that has not registered since a restart gets its state
 
 `chan_sofia.so` changes; the core (`gabpbx`) only gets the new version string. Sofia-SIP stays at `v2.1.1`.
