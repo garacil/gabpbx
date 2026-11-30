@@ -1,3 +1,22 @@
+## 1.9.36 — a call pickup shows the caller, also when the call carries the name of a company or line
+
+The core (`gabpbx`) changes; `chan_sofia.so` is the same as in 1.9.35. Sofia-SIP stays at `v2.1.1`.
+
+### Fixed
+
+- **The phone that picks a call up is shown the caller's number.** Since 1.9.35 the `200 OK` of a pickup carries the
+  connected party, but that party was the identity of the ringing channel as it was: on an inbound call the dialplan
+  often names the call after the company or line it came in on (`CALLERID(name)`), a label meant for the phones that
+  ring, and the phone that picked the call up showed that label instead of the caller. `ast_do_pickup` now gives the
+  picking channel the caller's number as the name too, with the number's presentation, so `chan_sofia` and
+  `chan_sip` both present the caller (`Remote-Party-ID: "600111222" <sip:600111222@…>`). A caller without a number
+  keeps what the ringing channel had, and a caller whose presentation is prohibited stays hidden.
+
+### Upgrading
+
+Replace `gabpbx` and restart; there is nothing to configure. Coming from 1.9.34 or older, replace `chan_sofia.so` too
+(1.9.35).
+
 ## 1.9.35 — a phone that picks up a call is told who the caller is
 
 `chan_sofia.so` changes; the core (`gabpbx`) only gets the new version string. Sofia-SIP stays at `v2.1.1`.
