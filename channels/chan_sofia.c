@@ -17324,6 +17324,21 @@ static enum sofia_register_nh_fate sofia_process_register_impl(nua_t *nua, nua_h
 		return SOFIA_REG_NH_ANSWERED;
 	}
 
+	/* With local domains configured, a REGISTER whose address-of-record (To) is in another domain is refused before
+	 * any account is looked up, as chan_sip's register_verify (AUTH_UNKNOWN_DOMAIN) does: RFC 3261 section 10.3 step
+	 * 5, an address-of-record not valid for the domain gets no binding. With alwaysauthreject (always on here) with
+	 * the answers, and the blacklist count, of a name that is not an account, as chan_sip's fake 401; so it says
+	 * nothing about the name. No domain list: every domain is ours, as before. */
+	if (!AST_LIST_EMPTY(&domain_list)) {
+		const char *aor_host = (sip->sip_to && sip->sip_to->a_url) ? sip->sip_to->a_url->url_host : NULL;
+
+		if (ast_strlen_zero(aor_host) || !sofia_check_sip_domain(aor_host)) {
+			sofia_reject_as_unknown(nua, nh, sip, "REGISTER", realm, 1);
+			sofia_log_register_outcome("REJECT (unknown domain)", user, sip);
+			return SOFIA_REG_NH_ANSWERED;
+		}
+	}
+
 	/* match_auth_username (chan_sip parity): override the peer-lookup key with the
 	 * Authorization username. Buffer at function scope so the returned pointer stays valid. */
 	char auth_user_buf[128];
@@ -25948,8 +25963,30 @@ static void sofia_parse_general_config(struct ast_config *cfg)
 		} else if (!strcasecmp(v->name, "srvlookup")) {
 			sofia_cfg.srvlookup = ast_true(v->value);
 		} else if (!strcasecmp(v->name, "domain")) {
-			/* Append a local SIP domain for CHECKSIPDOMAIN (multi-line, dedup'd). */
-			sofia_domain_list_add(v->value, 0);
+			/* domain=<host>[,<context>] (chan_sip's syntax): a local SIP domain, for CHECKSIPDOMAIN,
+			 * allowexternaldomains (INVITE, REFER), domainsasrealm, presence and REGISTER (multi-line,
+			 * dedup'd). The whole value used to be taken as the domain, so "example.com,ctx" never matched.
+			 * The context: chan_sip sends a guest call (no account matched) for that domain there; chan_sofia
+			 * takes no guest calls (alwaysauthreject is always on: every unknown caller is challenged), so it
+			 * is read and not used, and said once per load. */
+			char *dom = ast_strdupa(v->value);
+			char *dctx = strchr(dom, ',');
+
+			if (dctx) {
+				*dctx++ = '\0';
+				dctx = ast_strip(dctx);
+			}
+			dom = ast_strip(dom);
+			if (ast_strlen_zero(dom)) {
+				ast_log(LOG_WARNING, "Sofia: empty domain at line %d of sofia.conf\n", v->lineno);
+			} else {
+				sofia_domain_list_add(dom, 0);
+				if (!ast_strlen_zero(dctx)) {
+					ast_log(LOG_NOTICE, "Sofia: domain=%s,%s (line %d): the context is not used: it is where "
+						"chan_sip sent guest calls for that domain, and chan_sofia challenges every unknown caller\n",
+						dom, dctx, v->lineno);
+				}
+			}
 		} else if (!strcasecmp(v->name, "outboundproxy")) {
 			/* Default outbound proxy for INVITE + REGISTER (per-peer overrides). Accepts bare host /
 			 * host:port / sip:URI; normalized by sofia_format_outboundproxy at use. */

@@ -1806,7 +1806,7 @@ char *sofia_cli_show_tcp(struct ast_cli_entry *e, int cmd, struct ast_cli_args *
  * written on sofia_thread; this reads them under the object lock. */
 char *sofia_cli_show_subscriptions(struct ast_cli_entry *e, int cmd, struct ast_cli_args *a)
 {
-#define SUBS_FORMAT "%-20.20s  %-22.22s  %-32.32s  %-20.20s  %-11.11s  %-17.17s  %s\n"
+#define SUBS_FORMAT "%-20.20s  %-22.22s  %-32.32s  %-30.30s  %-11.11s  %-18.18s  %s\n"
 	struct ao2_iterator i;
 	struct sofia_presence_sub *sub;
 	struct sofia_peer *peer;

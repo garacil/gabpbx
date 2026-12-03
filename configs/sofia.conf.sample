@@ -1924,6 +1924,23 @@ tos_video = af41
 ;rtautoclear = 120
 
 ;
+; --- domain (chan_sip parity: local SIP domains) ---
+; domain=<host>[,<context>], one line per domain. With at least one domain (or autodomain=yes):
+;   - CHECKSIPDOMAIN(<host>) answers <host> for a local domain, "" otherwise (case-insensitive);
+;   - a REGISTER whose address-of-record (To) is in another domain is refused before any account
+;     is looked up, with the answers an unknown name gets (RFC 3261 section 10.3, step 5; chan_sip
+;     register_verify);
+;   - with allowexternaldomains=no, an INVITE or REFER to another domain is refused;
+;   - domainsasrealm=yes takes the realm from a local domain of the From/To.
+; The context after the comma is read and not used: chan_sip sends a guest call (no account
+; matched) for that domain there; chan_sofia takes no guest calls (every unknown caller is
+; challenged), and says so in a NOTICE at load. `sip show domains` lists the domains.
+; With no domain line and autodomain=no, every domain is taken as ours.
+;
+;domain = pbx.example.com
+;domain = 192.0.2.10
+
+;
 ; --- domainsasrealm (chan_sip parity, multi-tenant realm) ---
 ; chan_sip semantic: when set + domain_list non-empty, use From or To header
 ; domain (if it matches a configured domain) as auth realm in WWW-Authenticate
