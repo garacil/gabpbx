@@ -745,6 +745,342 @@
 			<para>Show one SKINNY line with details on current status.</para>
 		</description>
 	</manager>
+	<application name="SIPDtmfMode" language="en_US">
+		<synopsis>
+			Change the dtmfmode for a SIP call.
+		</synopsis>
+		<syntax>
+			<parameter name="mode" required="true">
+				<enumlist>
+					<enum name="rfc2833"><para>RTP events (RFC 4733).</para></enum>
+					<enum name="info"><para>SIP INFO, application/dtmf-relay.</para></enum>
+					<enum name="shortinfo"><para>SIP INFO, application/dtmf.</para></enum>
+					<enum name="inband"><para>Tones in the audio.</para></enum>
+					<enum name="auto"><para>rfc2833 when the other end offered telephone-event, else inband.</para></enum>
+				</enumlist>
+			</parameter>
+		</syntax>
+		<description>
+			<para>Changes the dtmfmode of the current SIP call, also in the middle of it. An unknown mode is
+			taken as <literal>rfc2833</literal>, with a warning.</para>
+		</description>
+	</application>
+	<application name="SIPAddHeader" language="en_US">
+		<synopsis>
+			Add a SIP header to the outbound call.
+		</synopsis>
+		<syntax argsep=":">
+			<parameter name="Header" required="true" />
+			<parameter name="Content" required="true" />
+		</syntax>
+		<description>
+			<para>Adds a header to the INVITE of a SIP call placed with Dial, as
+			<literal>SIPAddHeader(Header-Name: content)</literal>. Up to 50 headers per channel; they are kept in
+			the inherited channel variables <variable>__SIPADDHEADER01</variable> to
+			<variable>__SIPADDHEADER50</variable>.</para>
+			<para>Remember to use the X-header if you are adding non-standard SIP
+			headers, like <literal>X-GABpbx-Accountcode:</literal>. Use this with care.
+			Adding the wrong headers may jeopardize the SIP dialog.</para>
+			<para>Always returns <literal>0</literal>.</para>
+		</description>
+	</application>
+	<application name="SIPRemoveHeader" language="en_US">
+		<synopsis>
+			Remove SIP headers previously added with SIPAddHeader
+		</synopsis>
+		<syntax>
+			<parameter name="Header" required="false" />
+		</syntax>
+		<description>
+			<para>SIPRemoveHeader() allows you to remove headers which were previously
+			added with SIPAddHeader(). If no parameter is supplied, all previously added
+			headers will be removed. If a parameter is supplied, only the headers that
+			begin with it (case-insensitive) will be removed.</para>
+			<para>For example you have added these 2 headers:</para>
+			<para>SIPAddHeader(P-Asserted-Identity: sip:foo@bar);</para>
+			<para>SIPAddHeader(P-Preferred-Identity: sip:bar@foo);</para>
+			<para></para>
+			<para>// remove all headers</para>
+			<para>SIPRemoveHeader();</para>
+			<para>// remove all P- headers</para>
+			<para>SIPRemoveHeader(P-);</para>
+			<para>// remove only the PAI header (note the : at the end)</para>
+			<para>SIPRemoveHeader(P-Asserted-Identity:);</para>
+			<para></para>
+			<para>Always returns <literal>0</literal>.</para>
+		</description>
+	</application>
+	<function name="SIP_HEADER" language="en_US">
+		<synopsis>
+			Gets the specified SIP header from an incoming INVITE message.
+		</synopsis>
+		<syntax>
+			<parameter name="name" required="true" />
+			<parameter name="number">
+				<para>If not specified, defaults to <literal>1</literal>.</para>
+			</parameter>
+		</syntax>
+		<description>
+			<para>Reads a header of the INVITE that started an inbound SIP call. Since there are several headers
+			(such as Via) which can occur multiple times, SIP_HEADER takes an optional second argument to
+			specify which header with that name to retrieve. Headers start at offset <literal>1</literal>.
+			The name is compared case-insensitively. A header the INVITE does not carry gives an empty
+			string.</para>
+			<para>Every header of the INVITE is kept. Use the full name of a header (<literal>From</literal>,
+			not <literal>f</literal>): a compact form in the message is read under its full name. The value of a
+			header the SIP stack knows is its text as the stack writes it (a list such as <literal>Allow</literal>
+			as <literal>INVITE, ACK, BYE</literal>); any other header (X- headers, P-Asserted-Identity...) gives
+			its value as it came.</para>
+		</description>
+	</function>
+	<function name="SIPPEER" language="en_US">
+		<synopsis>
+			Gets SIP peer information.
+		</synopsis>
+		<syntax>
+			<parameter name="peername" required="true" />
+			<parameter name="item">
+				<enumlist>
+					<enum name="ip">
+						<para>(default) The ip address: where a registered peer registered from, else its host.</para>
+					</enum>
+					<enum name="port">
+						<para>The port number of that address.</para>
+					</enum>
+					<enum name="mailbox">
+						<para>The configured mailboxes, as <literal>box@context</literal>, comma-separated.</para>
+					</enum>
+					<enum name="context">
+						<para>The configured context.</para>
+					</enum>
+					<enum name="expire">
+						<para>The seconds left before the registration expires (<literal>0</literal> when not registered).</para>
+					</enum>
+					<enum name="regexpire">
+						<para>The same as <literal>expire</literal>.</para>
+					</enum>
+					<enum name="dynamic">
+						<para>Is it dynamic? (yes/no).</para>
+					</enum>
+					<enum name="callerid_name">
+						<para>The configured Caller ID name.</para>
+					</enum>
+					<enum name="callerid_num">
+						<para>The configured Caller ID number.</para>
+					</enum>
+					<enum name="callgroup">
+						<para>The configured Callgroup.</para>
+					</enum>
+					<enum name="pickupgroup">
+						<para>The configured Pickupgroup.</para>
+					</enum>
+					<enum name="codecs">
+						<para>The configured codecs.</para>
+					</enum>
+					<enum name="codec[x]">
+						<para>Preferred codec index number <replaceable>x</replaceable> (beginning with zero).</para>
+					</enum>
+					<enum name="encryption">
+						<para><literal>1</literal> when the peer has encryption=yes (SRTP), else <literal>0</literal>.</para>
+					</enum>
+					<enum name="srtpcipher">
+						<para>The configured SRTP cipher.</para>
+					</enum>
+					<enum name="status">
+						<para>Status (if qualify=yes): <literal>OK (n ms)</literal>, <literal>LAGGED (n ms)</literal>,
+						<literal>UNREACHABLE</literal> or <literal>UNKNOWN</literal>.</para>
+					</enum>
+					<enum name="lastms">
+						<para>The last qualify round trip, in milliseconds.</para>
+					</enum>
+					<enum name="qualifyfreq">
+						<para>The configured qualify frequency.</para>
+					</enum>
+					<enum name="qualifytimeout">
+						<para>The configured qualify timeout.</para>
+					</enum>
+					<enum name="regexten">
+						<para>Registration extension.</para>
+					</enum>
+					<enum name="limit">
+						<para>Call limit (call-limit).</para>
+					</enum>
+					<enum name="busylevel">
+						<para>Configured call level for signalling busy.</para>
+					</enum>
+					<enum name="busy_on_active">
+						<para><literal>1</literal> when the peer has busy_on_active=yes, else <literal>0</literal>.</para>
+					</enum>
+					<enum name="curcalls">
+						<para>Current amount of calls, over all its registrations.</para>
+					</enum>
+					<enum name="max_contacts">
+						<para>The configured maximum of registrations.</para>
+					</enum>
+					<enum name="language">
+						<para>Default language for peer.</para>
+					</enum>
+					<enum name="accountcode">
+						<para>Account code for this peer.</para>
+					</enum>
+					<enum name="useragent">
+						<para>The user agent of its first registration.</para>
+					</enum>
+					<enum name="fullcontact">
+						<para>The Contact URI of its first registration.</para>
+					</enum>
+					<enum name="fromuser">
+						<para>The configured fromuser.</para>
+					</enum>
+					<enum name="fromdomain">
+						<para>The configured fromdomain.</para>
+					</enum>
+					<enum name="forceddiversion">
+						<para>The configured forceddiversion.</para>
+					</enum>
+					<enum name="message_context">
+						<para>The configured message_context.</para>
+					</enum>
+					<enum name="maxforwards">
+						<para>The value used for SIP loop prevention in outbound requests</para>
+					</enum>
+					<enum name="chanvar[name]">
+						<para>A channel variable configured with setvar for this peer.</para>
+					</enum>
+				</enumlist>
+			</parameter>
+		</syntax>
+		<description>
+			<para>An unknown item gives an empty string; an unknown peer is an error.</para>
+		</description>
+	</function>
+	<function name="SIPCHANINFO" language="en_US">
+		<synopsis>
+			Gets the specified SIP parameter from the current channel.
+		</synopsis>
+		<syntax>
+			<parameter name="item" required="true">
+				<enumlist>
+					<enum name="peerip">
+						<para>The IP address of the peer: on an inbound call the address its INVITE came from, on
+						an outbound one the address the call was sent to.</para>
+					</enum>
+					<enum name="recvip">
+						<para>The source IP address of the peer (the same as <literal>peerip</literal>).</para>
+					</enum>
+					<enum name="from">
+						<para>The URI from the <literal>From:</literal> header of an inbound call.</para>
+					</enum>
+					<enum name="uri">
+						<para>The URI from the <literal>Contact:</literal> header, without its parameters (on an
+						outbound call, the URI the call was sent to).</para>
+					</enum>
+					<enum name="useragent">
+						<para>The useragent.</para>
+					</enum>
+					<enum name="peername">
+						<para>The name of the peer.</para>
+					</enum>
+					<enum name="t38passthrough">
+						<para><literal>1</literal> if T38 is offered or enabled in this channel,
+						otherwise <literal>0</literal>.</para>
+					</enum>
+				</enumlist>
+			</parameter>
+		</syntax>
+		<description>
+			<para>The same items are available as <literal>CHANNEL(item)</literal>.</para>
+		</description>
+	</function>
+	<function name="CHECKSIPDOMAIN" language="en_US">
+		<synopsis>
+			Checks if domain is a local domain.
+		</synopsis>
+		<syntax>
+			<parameter name="domain" required="true" />
+		</syntax>
+		<description>
+			<para>This function checks if the <replaceable>domain</replaceable> in the argument is configured
+			as a local SIP domain that this GABpbx server is configured to handle.
+			Returns the domain name if it is locally handled, otherwise an empty string.
+			Check the <literal>domain=</literal> configuration in <filename>sofia.conf</filename>.</para>
+		</description>
+	</function>
+	<manager name="SIPpeers" language="en_US">
+		<synopsis>
+			List SIP peers (text format).
+		</synopsis>
+		<syntax>
+			<xi:include xpointer="xpointer(/docs/manager[@name='Login']/syntax/parameter[@name='ActionID'])" />
+		</syntax>
+		<description>
+			<para>Lists SIP peers in text format with details on current status.
+			Peerlist will follow as separate events (PeerEntry), followed by a final event called
+			PeerlistComplete.</para>
+		</description>
+	</manager>
+	<manager name="SIPshowpeer" language="en_US">
+		<synopsis>
+			show SIP peer (text format).
+		</synopsis>
+		<syntax>
+			<xi:include xpointer="xpointer(/docs/manager[@name='Login']/syntax/parameter[@name='ActionID'])" />
+			<parameter name="Peer" required="true">
+				<para>The peer name you want to check.</para>
+			</parameter>
+		</syntax>
+		<description>
+			<para>Show one SIP peer with details on current status.</para>
+		</description>
+	</manager>
+	<manager name="SIPqualifypeer" language="en_US">
+		<synopsis>
+			Qualify SIP peers.
+		</synopsis>
+		<syntax>
+			<xi:include xpointer="xpointer(/docs/manager[@name='Login']/syntax/parameter[@name='ActionID'])" />
+			<parameter name="Peer" required="true">
+				<para>The peer name you want to qualify.</para>
+			</parameter>
+		</syntax>
+		<description>
+			<para>Qualify a SIP peer.</para>
+		</description>
+	</manager>
+	<manager name="SIPshowregistry" language="en_US">
+		<synopsis>
+			Show SIP registrations (text format).
+		</synopsis>
+		<syntax>
+			<xi:include xpointer="xpointer(/docs/manager[@name='Login']/syntax/parameter[@name='ActionID'])" />
+		</syntax>
+		<description>
+			<para>Lists all registration requests and status. Registrations will follow as separate
+			events (RegistryEntry), followed by a final event called RegistrationsComplete.</para>
+		</description>
+	</manager>
+	<manager name="SIPnotify" language="en_US">
+		<synopsis>
+			Send a SIP notify.
+		</synopsis>
+		<syntax>
+			<xi:include xpointer="xpointer(/docs/manager[@name='Login']/syntax/parameter[@name='ActionID'])" />
+			<parameter name="Channel" required="true">
+				<para>Peer to receive the notify (<literal>SIP/</literal> in front is accepted).</para>
+			</parameter>
+			<parameter name="Variable" required="true">
+				<para>At least one variable pair must be specified.
+				<replaceable>name</replaceable>=<replaceable>value</replaceable></para>
+			</parameter>
+		</syntax>
+		<description>
+			<para>Sends a SIP Notify event to the peer's registration, or to its host.</para>
+			<para>All parameters for this event must be specified in the body of this request
+			via multiple Variable: name=value sequences: <literal>Event</literal> (default
+			<literal>check-sync</literal>), <literal>Content</literal> (the body) and any other name as a
+			header of the NOTIFY.</para>
+		</description>
+	</manager>
 	<manager name="SofiaMessageSend" language="en_US">
 		<synopsis>
 			Send an out-of-dialog SIP MESSAGE through chan_sofia.
@@ -7428,19 +7764,19 @@
 						<emphasis>if CHANNEL_TRACE is defined</emphasis>.</para>
 					</enum>
 				</enumlist>
-				<para><emphasis>chan_sip</emphasis> provides the following additional options:</para>
+				<para>The SIP channel (<emphasis>chan_sofia</emphasis>, and <emphasis>chan_sip</emphasis>) provides the following additional options:</para>
 				<enumlist>
 					<enum name="peerip">
-						<para>R/O Get the IP address of the peer.</para>
+						<para>R/O Get the IP address of the peer: on an inbound call the address its INVITE came from, on an outbound one the address the call was sent to.</para>
 					</enum>
 					<enum name="recvip">
 						<para>R/O Get the source IP address of the peer.</para>
 					</enum>
 					<enum name="from">
-						<para>R/O Get the URI from the From: header.</para>
+						<para>R/O Get the URI from the From: header of an inbound call.</para>
 					</enum>
 					<enum name="uri">
-						<para>R/O Get the URI from the Contact: header.</para>
+						<para>R/O Get the URI from the Contact: header, without its parameters (on an outbound call, the URI the call was sent to).</para>
 					</enum>
 					<enum name="useragent">
 						<para>R/O Get the useragent.</para>
@@ -7449,48 +7785,65 @@
 						<para>R/O Get the name of the peer.</para>
 					</enum>
 					<enum name="t38passthrough">
-						<para>R/O <literal>1</literal> if T38 is offered or enabled in this channel,
-						otherwise <literal>0</literal></para>
+						<para>R/O <literal>1</literal> if T38 is offered or enabled in this channel,</para>
+						<para>otherwise <literal>0</literal></para>
 					</enum>
 					<enum name="rtpqos">
-						<para>R/O Get QOS information about the RTP stream</para>
+						<para>R/O Get QOS information about the RTP stream (from RTCP)</para>
 						<para>    This option takes two additional arguments:</para>
 						<para>    Argument 1:</para>
-						<para>     <literal>audio</literal>             Get data about the audio stream</para>
+						<para>     <literal>audio</literal>             Get data about the audio stream (the default)</para>
 						<para>     <literal>video</literal>             Get data about the video stream</para>
 						<para>     <literal>text</literal>              Get data about the text stream</para>
 						<para>    Argument 2:</para>
-						<para>     <literal>local_ssrc</literal>        Local SSRC (stream ID)</para>
-						<para>     <literal>local_lostpackets</literal> Local lost packets</para>
-						<para>     <literal>local_jitter</literal>      Local calculated jitter</para>
-						<para>     <literal>local_maxjitter</literal>   Local calculated jitter (maximum)</para>
-						<para>     <literal>local_minjitter</literal>   Local calculated jitter (minimum)</para>
-						<para>     <literal>local_normdevjitter</literal>Local calculated jitter (normal deviation)</para>
-						<para>     <literal>local_stdevjitter</literal> Local calculated jitter (standard deviation)</para>
-						<para>     <literal>local_count</literal>       Number of received packets</para>
-						<para>     <literal>remote_ssrc</literal>       Remote SSRC (stream ID)</para>
-						<para>     <literal>remote_lostpackets</literal>Remote lost packets</para>
-						<para>     <literal>remote_jitter</literal>     Remote reported jitter</para>
-						<para>     <literal>remote_maxjitter</literal>  Remote calculated jitter (maximum)</para>
-						<para>     <literal>remote_minjitter</literal>  Remote calculated jitter (minimum)</para>
-						<para>     <literal>remote_normdevjitter</literal>Remote calculated jitter (normal deviation)</para>
-						<para>     <literal>remote_stdevjitter</literal>Remote calculated jitter (standard deviation)</para>
-						<para>     <literal>remote_count</literal>      Number of transmitted packets</para>
-						<para>     <literal>rtt</literal>               Round trip time</para>
-						<para>     <literal>maxrtt</literal>            Round trip time (maximum)</para>
-						<para>     <literal>minrtt</literal>            Round trip time (minimum)</para>
-						<para>     <literal>normdevrtt</literal>        Round trip time (normal deviation)</para>
-						<para>     <literal>stdevrtt</literal>          Round trip time (standard deviation)</para>
-						<para>     <literal>all</literal>               All statistics (in a form suited to logging,
-						but not for parsing)</para>
+						<para>     <literal>txcount</literal> Number of packets sent</para>
+						<para>     <literal>rxcount</literal> Number of packets received</para>
+						<para>     <literal>txjitter</literal> Jitter reported by the other end</para>
+						<para>     <literal>rxjitter</literal> Jitter of what we receive</para>
+						<para>     <literal>remote_maxjitter</literal> Reported jitter (maximum)</para>
+						<para>     <literal>remote_minjitter</literal> Reported jitter (minimum)</para>
+						<para>     <literal>remote_normdevjitter</literal> Reported jitter (normal deviation)</para>
+						<para>     <literal>remote_stdevjitter</literal> Reported jitter (standard deviation)</para>
+						<para>     <literal>local_maxjitter</literal> Our jitter (maximum)</para>
+						<para>     <literal>local_minjitter</literal> Our jitter (minimum)</para>
+						<para>     <literal>local_normdevjitter</literal> Our jitter (normal deviation)</para>
+						<para>     <literal>local_stdevjitter</literal> Our jitter (standard deviation)</para>
+						<para>     <literal>txploss</literal> Packets lost, as reported by the other end</para>
+						<para>     <literal>rxploss</literal> Packets we lost</para>
+						<para>     <literal>remote_maxrxploss</literal> Reported loss (maximum)</para>
+						<para>     <literal>remote_minrxploss</literal> Reported loss (minimum)</para>
+						<para>     <literal>remote_normdevrxploss</literal> Reported loss (normal deviation)</para>
+						<para>     <literal>remote_stdevrxploss</literal> Reported loss (standard deviation)</para>
+						<para>     <literal>local_maxrxploss</literal> Our loss (maximum)</para>
+						<para>     <literal>local_minrxploss</literal> Our loss (minimum)</para>
+						<para>     <literal>local_normdevrxploss</literal> Our loss (normal deviation)</para>
+						<para>     <literal>local_stdevrxploss</literal> Our loss (standard deviation)</para>
+						<para>     <literal>rtt</literal> Round trip time</para>
+						<para>     <literal>maxrtt</literal> Round trip time (maximum)</para>
+						<para>     <literal>minrtt</literal> Round trip time (minimum)</para>
+						<para>     <literal>normdevrtt</literal> Round trip time (normal deviation)</para>
+						<para>     <literal>stdevrtt</literal> Round trip time (standard deviation)</para>
+						<para>     <literal>local_ssrc</literal> Local SSRC (stream ID)</para>
+						<para>     <literal>remote_ssrc</literal> Remote SSRC (stream ID)</para>
+						<para>     <literal>all</literal>               All statistics (in a form suited to logging,</para>
+						<para>but not for parsing; also with no argument 2)</para>
 					</enum>
 					<enum name="rtpdest">
 						<para>R/O Get remote RTP destination information.</para>
 						<para>   This option takes one additional argument:</para>
 						<para>    Argument 1:</para>
-						<para>     <literal>audio</literal>             Get audio destination</para>
+						<para>     <literal>audio</literal>             Get audio destination (the default)</para>
 						<para>     <literal>video</literal>             Get video destination</para>
 						<para>     <literal>text</literal>              Get text destination</para>
+					</enum>
+					<enum name="rtpsource">
+						<para>R/O Get our RTP source address and port, with the same argument as <literal>rtpdest</literal>.</para>
+					</enum>
+					<enum name="secure_signaling">
+						<para>R/O <literal>1</literal> when the signaling of the call is encrypted (TLS, or a secure WebSocket), else empty.</para>
+					</enum>
+					<enum name="secure_media">
+						<para>R/O <literal>1</literal> when the audio of the call is encrypted (SRTP), else empty.</para>
 					</enum>
 				</enumlist>
 				<para><emphasis>chan_iax2</emphasis> provides the following additional options:</para>

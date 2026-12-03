@@ -7,7 +7,7 @@ Website: **<https://gabpbx.org/>** · en español: **<https://gabpbx.org/es/>** 
 [Releases](https://github.com/garacil/gabpbx/releases) · [Wiki](https://github.com/garacil/gabpbx/wiki) ·
 [Changes](CHANGES)
 
-## GABPBX 1.9.36 — the star is `chan_sofia`
+## GABPBX 1.9.37 — the star is `chan_sofia`
 
 GABPBX keeps the Asterisk architecture as it is: modules, the PBX core, the dialplan, the AMI and the realtime engines
 (`extconfig.conf`, `sippeers`, `sipregs`). Its new work is in the SIP channel: **`chan_sofia`**, a SIP channel driver
@@ -35,8 +35,8 @@ both. Details: [Migrating from chan_sip](https://github.com/garacil/gabpbx/wiki/
 - **Transports:** UDP, TCP, TLS, WS and WSS, each with its own address and port.
 - **Security:** MD5 and SHA-256 digest, a nonce good for one request, a request enters only from an address of its
   account or with its digest, calls go only to declared peers, a local blacklist, TLS hardening.
-- **Operations:** the `chan_sip` CLI and AMI, realtime peers, and every SIP message, decrypted, sent to a HEP
-  collector.
+- **Operations:** the `chan_sip` CLI, AMI and dialplan functions (`CHANNEL()`, `SIPPEER()`, `SIPCHANINFO()`,
+  `SIP_HEADER()`, `storesipcause`), realtime peers, and every SIP message, decrypted, sent to a HEP collector.
 - **Scale:** one Sofia event thread plus a small I/O pool, XXH3 hash tables, a bounded pool for realtime
   registration writes.
 

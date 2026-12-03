@@ -1,3 +1,50 @@
+## 1.9.37 — chan_sofia answers every SIP dialplan function of chan_sip; the caller is told who answered
+
+`gabpbx`, `chan_sofia.so` and `func_strings.so` change. Sofia-SIP stays at `v2.1.1`.
+
+### Added
+
+- **`CHANNEL()` on a SIP channel** answers what `chan_sip` answered: `peerip`, `recvip`, `from`, `uri`, `useragent`,
+  `peername`, `t38passthrough`, `rtpdest`, `rtpsource`, `rtpqos`, `secure_signaling` and `secure_media`. Before,
+  `chan_sofia` answered none of them ("Unknown or unavailable item"). As every function here, its arguments are
+  separated with `|`: `${CHANNEL(rtpqos|audio|rxjitter)}`.
+- **`SIPPEER()`** gains `language`, `mailbox`, `regexten`, `limit`, `busylevel`, `maxforwards`, `chanvar[name]` and
+  `codec[n]`, with `chan_sip`'s output.
+- **`storesipcause`** (`[general]`, default `no`): every SIP response a call's dialog receives is kept in
+  `MASTER_CHANNEL(HASH(SIP_CAUSE|<channel>))` as `SIP <code> <phrase>`, so after a `Dial` the dialplan can read what
+  the called side answered.
+- **CLI:** `sip show users [like <regex>]`, `sip show user <name>`, `sip show domains`, `sip show mwi`,
+  `sip show subscriptions`, `sip show objects`, `sip show sched` and `sip show tcp`. Secrets are never printed, only
+  whether one is set. `sip show tcp` lists the registrations held over TCP, TLS, WS or WSS.
+- The help of `SIPAddHeader`, `SIPRemoveHeader`, `SIPDtmfMode`, `SIP_HEADER`, `SIPPEER`, `SIPCHANINFO`,
+  `CHECKSIPDOMAIN` and of the manager actions `SIPpeers`, `SIPshowpeer`, `SIPqualifypeer`, `SIPshowregistry` and
+  `SIPnotify` is now in `chan_sofia`, written for what it does.
+
+### Fixed
+
+- **The caller is told who answered.** A trusted `Remote-Party-ID` or `P-Asserted-Identity` in the `180`, `183` or
+  `200` to an INVITE `chan_sofia` sent is passed to the caller, and the `200` always passes one: without such a
+  header, the called account's `callerid=`, as in `chan_sip`. It arrives in the caller's own `200 OK`; before, it
+  came in a re-INVITE after the answer, or not at all.
+- **`SIP_HEADER()`** reads any header of the INVITE, up to 64 as in `chan_sip`. Before, only From, To, Call-ID,
+  Contact, User-Agent, Subject, Via and the headers the SIP stack does not parse itself.
+- **`SIPCHANINFO()`**: `from` is the URI of the From (it was the whole header), `uri` the Contact of the far end,
+  `t38passthrough` follows T.38 (it was always `0`), and an outbound call gives the address it went to.
+- **`SIPPEER(<peer>,ip)`** and **`port`** of a peer with a fixed `host=` gave `(null)` and `0`.
+- **`domain=<host>[,<context>]`** is split as in `chan_sip`; the whole line used to be taken as the domain. With local
+  domains, a REGISTER to another domain gets the answer of an unknown name. The context is not used, and a notice at
+  load says so: `chan_sofia` takes no guest calls.
+- **`HASH(<name>|<key>)=<value>`** stored nothing: the two-argument form was recognised by a comma and then split on
+  `|`.
+- **Hostile input.** The user part written into From, Contact, Remote-Party-ID, P-Asserted-Identity and Diversion is
+  escaped to RFC 3261's `user` characters, so a malformed identity or number received from the network can no longer
+  make those headers unparseable. The copy of an INVITE's headers takes linear time and keeps at most 64.
+
+### Upgrading
+
+Replace `gabpbx`, `chan_sofia.so` and `func_strings.so`, and restart; there is nothing to configure (`storesipcause`
+is off unless set). A dialplan that read `SIPCHANINFO(from)` now gets the From URI instead of the whole header.
+
 ## 1.9.36 — a call pickup shows the caller, also when the call carries the name of a company or line
 
 The core (`gabpbx`) changes; `chan_sofia.so` is the same as in 1.9.35. Sofia-SIP stays at `v2.1.1`.
