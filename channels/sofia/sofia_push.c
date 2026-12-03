@@ -3320,6 +3320,28 @@ static int sofia_push_rereg_tick(const void *data)
 	return SOFIA_PUSH_REREG_TICK_MS;
 }
 
+/* sip show sched (chan_sofia.c): the callbacks this file schedules on sofia_sched, by name. Adds what fits in the
+ * ten slots of ast_cb_names. */
+void sofia_push_sched_names(struct ast_cb_names *cbnames)
+{
+	static const struct {
+		const char *name;
+		ast_sched_cb cb;
+	} mine[] = {
+		{ "sofia_push_wait_cb", sofia_push_wait_cb },
+		{ "sofia_push_guard_cb", sofia_push_guard_cb },
+		{ "sofia_push_collect_cb", sofia_push_collect_cb },
+		{ "sofia_push_rereg_tick", sofia_push_rereg_tick },
+	};
+	int k;
+
+	for (k = 0; k < ARRAY_LEN(mine) && cbnames->numassocs < ARRAY_LEN(cbnames->list); k++) {
+		cbnames->list[cbnames->numassocs] = (char *) mine[k].name;
+		cbnames->cblist[cbnames->numassocs] = mine[k].cb;
+		cbnames->numassocs++;
+	}
+}
+
 /* ---------- parked calls a restart cut: their call_cancel, from push_log ----------
  *
  * A parked call lives in RAM only (sofia_push_parked, its timers on sofia_sched, the native queue): a restart

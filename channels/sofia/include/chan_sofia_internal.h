@@ -814,8 +814,13 @@ struct sofia_pvt {
 	struct sofia_srtp *vsrtp;        /* video SDES-SRTP context; freed in destructor */
 	struct ast_variable *initreq_headers; /* inbound INVITE headers for ${SIP_HEADER()}; freed in destructor */
 	struct ast_sockaddr last_src_addr; /* INVITE transport-source for ${SIPCHANINFO(peerip|recvip)} */
+	char sig_transport[8];		/* inbound call: the transport its INVITE came over (udp/tcp/tls/ws/wss, sofia_request_transport);
+					 * "" on an outbound call. ${CHANNEL(secure_signaling)} reads it. Set once in sofia_process_invite. */
 	struct ast_sockaddr ourip; /* kernel-routed source IP for outbound From/Contact + SDP c= (sofia_resolve_ourip) */
 	int callingpres; /* AST_PRES_* of our channel's caller: inbound from PAI/RPID or the peer's callingpres=; never hides the From (connected line) */
+	int answer_identity;	/* outbound call: a trusted Remote-Party-ID/P-Asserted-Identity of a response to our INVITE set
+				 * cid_num/cid_name/callingpres (sofia_response_identity); until then the 200 gives the
+				 * caller the account's callerid=. Under pvt->lock. */
 	int outgoing; /* 1=outbound dial, 0=inbound INVITE; drives RPID ;party=calling/called */
 	/* A connected-line update arrived before the call was up, so it had no request of its own to ride on; the next
 	 * 180/183 we emit carries the RPID/PAI and clears this (chan_sip SIP_PAGE2_CONNECTLINEUPDATE_PEND parity).
@@ -1514,6 +1519,7 @@ struct sofia_config {
 	int legacy_useroption_parsing; /* parse-compatibility only (sofia-sip has no post-parse URI semicolon-strip hook); default 0. chan_sofia URI parsing already RFC 3261-compliant. */
 	int shrinkcallerid;        /* 1 = strip leading '+'/parens from CID phone numbers (ast_is_shrinkable_phonenumber); default 1 (chan_sip). Non-phone CIDs unaffected. */
 	int apply_peer_callerid;   /* 1 = on an inbound INVITE from a matched peer, force the peer's configured callerid (cid_num/cid_name/callingpres) onto the call when no trusted RPID/PAI was accepted (chan_sip.c:17113-17124 parity); 0 = keep the inbound From user as caller-ID. Default 1 (chan_sip). */
+	int storesipcause;          /* [general] storesipcause (chan_sip parity, default no): every response a channel's dialog gets is kept in MASTER_CHANNEL(HASH(SIP_CAUSE|<channel>)) as "SIP <code> <phrase>" (sofia_event_callback). */
 	int notifyhold;            /* 1 = gate peer->onHold counter tracking on this flag; default 0 (chan_sip). AMI Hold remains unconditional. */
 	int use_q850_reason;       /* Q.850 Reason header (RFC 3326): when 1, stamp Reason: Q.850;cause=N on the BYE/CANCEL and on INVITE-rejection responses, and parse an inbound BYE/CANCEL Reason. Default 0 (chan_sip parity, opt-in). */
 	int notifyringing;         /* parse-compatibility only (early-vs-confirmed presence gate; dialog-info NOTIFY infra deferred); default 1 (chan_sip) */
@@ -1608,5 +1614,8 @@ struct ao2_container *sofia_eventsub_container(void);
 struct ao2_container *sofia_publications_container(void);
 struct ao2_container *sofia_presence_container(void);
 struct ao2_container *sofia_mwisubs_container(void);
+/* sip show sched: sofia_push.c adds the names of the callbacks it schedules on sofia_sched (they are static there). */
+struct ast_cb_names;
+void sofia_push_sched_names(struct ast_cb_names *cbnames);
 
 #endif /* CHAN_SOFIA_INTERNAL_H */

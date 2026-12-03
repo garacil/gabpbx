@@ -201,6 +201,342 @@
 #include <sofia-sip/sofia_features.h>	/* sofia_sip_name_version: the library that is loaded */
 
 /*** DOCUMENTATION
+	<application name="SIPDtmfMode" language="en_US">
+		<synopsis>
+			Change the dtmfmode for a SIP call.
+		</synopsis>
+		<syntax>
+			<parameter name="mode" required="true">
+				<enumlist>
+					<enum name="rfc2833"><para>RTP events (RFC 4733).</para></enum>
+					<enum name="info"><para>SIP INFO, application/dtmf-relay.</para></enum>
+					<enum name="shortinfo"><para>SIP INFO, application/dtmf.</para></enum>
+					<enum name="inband"><para>Tones in the audio.</para></enum>
+					<enum name="auto"><para>rfc2833 when the other end offered telephone-event, else inband.</para></enum>
+				</enumlist>
+			</parameter>
+		</syntax>
+		<description>
+			<para>Changes the dtmfmode of the current SIP call, also in the middle of it. An unknown mode is
+			taken as <literal>rfc2833</literal>, with a warning.</para>
+		</description>
+	</application>
+	<application name="SIPAddHeader" language="en_US">
+		<synopsis>
+			Add a SIP header to the outbound call.
+		</synopsis>
+		<syntax argsep=":">
+			<parameter name="Header" required="true" />
+			<parameter name="Content" required="true" />
+		</syntax>
+		<description>
+			<para>Adds a header to the INVITE of a SIP call placed with Dial, as
+			<literal>SIPAddHeader(Header-Name: content)</literal>. Up to 50 headers per channel; they are kept in
+			the inherited channel variables <variable>__SIPADDHEADER01</variable> to
+			<variable>__SIPADDHEADER50</variable>.</para>
+			<para>Remember to use the X-header if you are adding non-standard SIP
+			headers, like <literal>X-GABpbx-Accountcode:</literal>. Use this with care.
+			Adding the wrong headers may jeopardize the SIP dialog.</para>
+			<para>Always returns <literal>0</literal>.</para>
+		</description>
+	</application>
+	<application name="SIPRemoveHeader" language="en_US">
+		<synopsis>
+			Remove SIP headers previously added with SIPAddHeader
+		</synopsis>
+		<syntax>
+			<parameter name="Header" required="false" />
+		</syntax>
+		<description>
+			<para>SIPRemoveHeader() allows you to remove headers which were previously
+			added with SIPAddHeader(). If no parameter is supplied, all previously added
+			headers will be removed. If a parameter is supplied, only the headers that
+			begin with it (case-insensitive) will be removed.</para>
+			<para>For example you have added these 2 headers:</para>
+			<para>SIPAddHeader(P-Asserted-Identity: sip:foo@bar);</para>
+			<para>SIPAddHeader(P-Preferred-Identity: sip:bar@foo);</para>
+			<para></para>
+			<para>// remove all headers</para>
+			<para>SIPRemoveHeader();</para>
+			<para>// remove all P- headers</para>
+			<para>SIPRemoveHeader(P-);</para>
+			<para>// remove only the PAI header (note the : at the end)</para>
+			<para>SIPRemoveHeader(P-Asserted-Identity:);</para>
+			<para></para>
+			<para>Always returns <literal>0</literal>.</para>
+		</description>
+	</application>
+	<function name="SIP_HEADER" language="en_US">
+		<synopsis>
+			Gets the specified SIP header from an incoming INVITE message.
+		</synopsis>
+		<syntax>
+			<parameter name="name" required="true" />
+			<parameter name="number">
+				<para>If not specified, defaults to <literal>1</literal>.</para>
+			</parameter>
+		</syntax>
+		<description>
+			<para>Reads a header of the INVITE that started an inbound SIP call. Since there are several headers
+			(such as Via) which can occur multiple times, SIP_HEADER takes an optional second argument to
+			specify which header with that name to retrieve. Headers start at offset <literal>1</literal>.
+			The name is compared case-insensitively. A header the INVITE does not carry gives an empty
+			string.</para>
+			<para>Every header of the INVITE is kept. Use the full name of a header (<literal>From</literal>,
+			not <literal>f</literal>): a compact form in the message is read under its full name. The value of a
+			header the SIP stack knows is its text as the stack writes it (a list such as <literal>Allow</literal>
+			as <literal>INVITE, ACK, BYE</literal>); any other header (X- headers, P-Asserted-Identity...) gives
+			its value as it came.</para>
+		</description>
+	</function>
+	<function name="SIPPEER" language="en_US">
+		<synopsis>
+			Gets SIP peer information.
+		</synopsis>
+		<syntax>
+			<parameter name="peername" required="true" />
+			<parameter name="item">
+				<enumlist>
+					<enum name="ip">
+						<para>(default) The ip address: where a registered peer registered from, else its host.</para>
+					</enum>
+					<enum name="port">
+						<para>The port number of that address.</para>
+					</enum>
+					<enum name="mailbox">
+						<para>The configured mailboxes, as <literal>box@context</literal>, comma-separated.</para>
+					</enum>
+					<enum name="context">
+						<para>The configured context.</para>
+					</enum>
+					<enum name="expire">
+						<para>The seconds left before the registration expires (<literal>0</literal> when not registered).</para>
+					</enum>
+					<enum name="regexpire">
+						<para>The same as <literal>expire</literal>.</para>
+					</enum>
+					<enum name="dynamic">
+						<para>Is it dynamic? (yes/no).</para>
+					</enum>
+					<enum name="callerid_name">
+						<para>The configured Caller ID name.</para>
+					</enum>
+					<enum name="callerid_num">
+						<para>The configured Caller ID number.</para>
+					</enum>
+					<enum name="callgroup">
+						<para>The configured Callgroup.</para>
+					</enum>
+					<enum name="pickupgroup">
+						<para>The configured Pickupgroup.</para>
+					</enum>
+					<enum name="codecs">
+						<para>The configured codecs.</para>
+					</enum>
+					<enum name="codec[x]">
+						<para>Preferred codec index number <replaceable>x</replaceable> (beginning with zero).</para>
+					</enum>
+					<enum name="encryption">
+						<para><literal>1</literal> when the peer has encryption=yes (SRTP), else <literal>0</literal>.</para>
+					</enum>
+					<enum name="srtpcipher">
+						<para>The configured SRTP cipher.</para>
+					</enum>
+					<enum name="status">
+						<para>Status (if qualify=yes): <literal>OK (n ms)</literal>, <literal>LAGGED (n ms)</literal>,
+						<literal>UNREACHABLE</literal> or <literal>UNKNOWN</literal>.</para>
+					</enum>
+					<enum name="lastms">
+						<para>The last qualify round trip, in milliseconds.</para>
+					</enum>
+					<enum name="qualifyfreq">
+						<para>The configured qualify frequency.</para>
+					</enum>
+					<enum name="qualifytimeout">
+						<para>The configured qualify timeout.</para>
+					</enum>
+					<enum name="regexten">
+						<para>Registration extension.</para>
+					</enum>
+					<enum name="limit">
+						<para>Call limit (call-limit).</para>
+					</enum>
+					<enum name="busylevel">
+						<para>Configured call level for signalling busy.</para>
+					</enum>
+					<enum name="busy_on_active">
+						<para><literal>1</literal> when the peer has busy_on_active=yes, else <literal>0</literal>.</para>
+					</enum>
+					<enum name="curcalls">
+						<para>Current amount of calls, over all its registrations.</para>
+					</enum>
+					<enum name="max_contacts">
+						<para>The configured maximum of registrations.</para>
+					</enum>
+					<enum name="language">
+						<para>Default language for peer.</para>
+					</enum>
+					<enum name="accountcode">
+						<para>Account code for this peer.</para>
+					</enum>
+					<enum name="useragent">
+						<para>The user agent of its first registration.</para>
+					</enum>
+					<enum name="fullcontact">
+						<para>The Contact URI of its first registration.</para>
+					</enum>
+					<enum name="fromuser">
+						<para>The configured fromuser.</para>
+					</enum>
+					<enum name="fromdomain">
+						<para>The configured fromdomain.</para>
+					</enum>
+					<enum name="forceddiversion">
+						<para>The configured forceddiversion.</para>
+					</enum>
+					<enum name="message_context">
+						<para>The configured message_context.</para>
+					</enum>
+					<enum name="maxforwards">
+						<para>The value used for SIP loop prevention in outbound requests</para>
+					</enum>
+					<enum name="chanvar[name]">
+						<para>A channel variable configured with setvar for this peer.</para>
+					</enum>
+				</enumlist>
+			</parameter>
+		</syntax>
+		<description>
+			<para>An unknown item gives an empty string; an unknown peer is an error.</para>
+		</description>
+	</function>
+	<function name="SIPCHANINFO" language="en_US">
+		<synopsis>
+			Gets the specified SIP parameter from the current channel.
+		</synopsis>
+		<syntax>
+			<parameter name="item" required="true">
+				<enumlist>
+					<enum name="peerip">
+						<para>The IP address of the peer: on an inbound call the address its INVITE came from, on
+						an outbound one the address the call was sent to.</para>
+					</enum>
+					<enum name="recvip">
+						<para>The source IP address of the peer (the same as <literal>peerip</literal>).</para>
+					</enum>
+					<enum name="from">
+						<para>The URI from the <literal>From:</literal> header of an inbound call.</para>
+					</enum>
+					<enum name="uri">
+						<para>The URI from the <literal>Contact:</literal> header, without its parameters (on an
+						outbound call, the URI the call was sent to).</para>
+					</enum>
+					<enum name="useragent">
+						<para>The useragent.</para>
+					</enum>
+					<enum name="peername">
+						<para>The name of the peer.</para>
+					</enum>
+					<enum name="t38passthrough">
+						<para><literal>1</literal> if T38 is offered or enabled in this channel,
+						otherwise <literal>0</literal>.</para>
+					</enum>
+				</enumlist>
+			</parameter>
+		</syntax>
+		<description>
+			<para>The same items are available as <literal>CHANNEL(item)</literal>.</para>
+		</description>
+	</function>
+	<function name="CHECKSIPDOMAIN" language="en_US">
+		<synopsis>
+			Checks if domain is a local domain.
+		</synopsis>
+		<syntax>
+			<parameter name="domain" required="true" />
+		</syntax>
+		<description>
+			<para>This function checks if the <replaceable>domain</replaceable> in the argument is configured
+			as a local SIP domain that this GABpbx server is configured to handle.
+			Returns the domain name if it is locally handled, otherwise an empty string.
+			Check the <literal>domain=</literal> configuration in <filename>sofia.conf</filename>.</para>
+		</description>
+	</function>
+	<manager name="SIPpeers" language="en_US">
+		<synopsis>
+			List SIP peers (text format).
+		</synopsis>
+		<syntax>
+			<xi:include xpointer="xpointer(/docs/manager[@name='Login']/syntax/parameter[@name='ActionID'])" />
+		</syntax>
+		<description>
+			<para>Lists SIP peers in text format with details on current status.
+			Peerlist will follow as separate events (PeerEntry), followed by a final event called
+			PeerlistComplete.</para>
+		</description>
+	</manager>
+	<manager name="SIPshowpeer" language="en_US">
+		<synopsis>
+			show SIP peer (text format).
+		</synopsis>
+		<syntax>
+			<xi:include xpointer="xpointer(/docs/manager[@name='Login']/syntax/parameter[@name='ActionID'])" />
+			<parameter name="Peer" required="true">
+				<para>The peer name you want to check.</para>
+			</parameter>
+		</syntax>
+		<description>
+			<para>Show one SIP peer with details on current status.</para>
+		</description>
+	</manager>
+	<manager name="SIPqualifypeer" language="en_US">
+		<synopsis>
+			Qualify SIP peers.
+		</synopsis>
+		<syntax>
+			<xi:include xpointer="xpointer(/docs/manager[@name='Login']/syntax/parameter[@name='ActionID'])" />
+			<parameter name="Peer" required="true">
+				<para>The peer name you want to qualify.</para>
+			</parameter>
+		</syntax>
+		<description>
+			<para>Qualify a SIP peer.</para>
+		</description>
+	</manager>
+	<manager name="SIPshowregistry" language="en_US">
+		<synopsis>
+			Show SIP registrations (text format).
+		</synopsis>
+		<syntax>
+			<xi:include xpointer="xpointer(/docs/manager[@name='Login']/syntax/parameter[@name='ActionID'])" />
+		</syntax>
+		<description>
+			<para>Lists all registration requests and status. Registrations will follow as separate
+			events (RegistryEntry), followed by a final event called RegistrationsComplete.</para>
+		</description>
+	</manager>
+	<manager name="SIPnotify" language="en_US">
+		<synopsis>
+			Send a SIP notify.
+		</synopsis>
+		<syntax>
+			<xi:include xpointer="xpointer(/docs/manager[@name='Login']/syntax/parameter[@name='ActionID'])" />
+			<parameter name="Channel" required="true">
+				<para>Peer to receive the notify (<literal>SIP/</literal> in front is accepted).</para>
+			</parameter>
+			<parameter name="Variable" required="true">
+				<para>At least one variable pair must be specified.
+				<replaceable>name</replaceable>=<replaceable>value</replaceable></para>
+			</parameter>
+		</syntax>
+		<description>
+			<para>Sends a SIP Notify event to the peer's registration, or to its host.</para>
+			<para>All parameters for this event must be specified in the body of this request
+			via multiple Variable: name=value sequences: <literal>Event</literal> (default
+			<literal>check-sync</literal>), <literal>Content</literal> (the body) and any other name as a
+			header of the NOTIFY.</para>
+		</description>
+	</manager>
 	<manager name="SofiaMessageSend" language="en_US">
 		<synopsis>
 			Send an out-of-dialog SIP MESSAGE through chan_sofia.
@@ -456,6 +792,7 @@ AST_RWLOCK_DEFINE_STATIC(sofia_contactha_lock);
 /* Local SIP domains for ${CHECKSIPDOMAIN()}; from [general] domain= lines. */
 struct sofia_domain {
 	char domain[80];
+	int automatic;	/* added by autodomain (a listening address, externaddr, the host name), not by a domain= line */
 	AST_LIST_ENTRY(sofia_domain) list;
 };
 static AST_LIST_HEAD_STATIC(domain_list, sofia_domain);
@@ -2131,6 +2468,7 @@ static void sofia_reinvite_kick(struct sofia_pvt *pvt);
 static void sofia_session_timer_plan(struct sofia_pvt *pvt, int uas);
 static void sofia_session_refresh_arm(struct sofia_pvt *pvt);
 
+static void sofia_response_identity(struct sofia_pvt *pvt, struct ast_channel *owner, sip_t const *sip, int status);
 static int sofia_fork_pick_winner(struct sofia_fork *fork, struct sofia_pvt *child, sip_t const *sip)
 {
 	struct sofia_pvt *master;
@@ -2384,8 +2722,9 @@ static int sofia_fork_pick_winner(struct sofia_fork *fork, struct sofia_pvt *chi
 		 * (master->capability holds the stolen winner video) — chan_sofia does not transcode video.
 		 * SDP-only (video_answer_mask); does not touch the caller channel's nativeformats. */
 		sofia_set_caller_video_mask_from_answered(master);
+		sofia_response_identity(child, m_owner, sip, 200);	/* who answered: the winner's 200 */
+		/* the core sets UP when it reads the ANSWER, after the connected-line update (see the single-call 200) */
 		ast_queue_control(m_owner, AST_CONTROL_ANSWER);
-		ast_setstate(m_owner, AST_STATE_UP);
 		ast_channel_unref(m_owner);
 	}
 
@@ -3086,6 +3425,7 @@ static int sofia_fork_child_failed(struct sofia_fork *fork, struct sofia_pvt *pv
 }
 
 static struct ast_channel *sofia_request_call(const char *type, format_t format, const struct ast_channel *requestor, void *data, int *cause);
+static int sofia_func_channel_read(struct ast_channel *chan, const char *funcname, char *preparse, char *buf, size_t buflen);
 static int sofia_call(struct ast_channel *ast, char *dest, int timeout);
 static int sofia_hangup(struct ast_channel *ast);
 static int sofia_answer(struct ast_channel *ast);
@@ -3140,7 +3480,7 @@ struct ast_channel_tech sofia_tech = {
 	.write_video = sofia_write_video,
 	.write_text = NULL,
 	.bridged_channel = NULL,
-	.func_channel_read = NULL,
+	.func_channel_read = sofia_func_channel_read,
 	.func_channel_write = NULL,
 	.get_base_channel = NULL,
 	.set_base_channel = NULL,
@@ -4030,6 +4370,8 @@ static int sofia_add_diversion(struct sofia_pvt *pvt, char *header_buf, size_t h
 static int sofia_check_privacy_id(sip_t const *sip);
 static int sofia_get_pai(struct sofia_pvt *pvt, sip_t const *sip);
 static int sofia_get_rpid(struct sofia_pvt *pvt, sip_t const *sip);
+/* The identity of who answers an INVITE we sent (180/183/200), as a connected line update. */
+static void sofia_response_identity(struct sofia_pvt *pvt, struct ast_channel *owner, sip_t const *sip, int status);
 /* Inbound Diversion parser — walks sip->sip_unknown for "Diversion" by name. */
 static int sofia_change_redirecting_info(struct sofia_pvt *pvt, struct ast_channel *owner, sip_t const *sip);
 /* Mid-call identity updates driven by the core's AST_CONTROL_CONNECTED_LINE /
@@ -8446,6 +8788,41 @@ static int sofia_app_removeheader(struct ast_channel *chan, const char *data)
 /* Sanitize a SIP quoted display-name: drop " \ and control chars (incl. CR/LF) so
  * the "name" <sip:...> token can't make From/RPID/PAI unparseable (sofia-sip would
  * then reject the whole request). The display name is cosmetic, so dropping is safe. */
+/* The user part of a SIP URI (RFC 3261 §25.1: user = 1*( unreserved / escaped / user-unreserved ), unreserved =
+ * alphanum / "-_.!~*'()", user-unreserved = "&=+$,;?/"): every other byte becomes %XX. A caller id, a diverting number
+ * or an extension is written into <sip:USER@host> of From, Contact, Remote-Party-ID, P-Asserted-Identity and
+ * Diversion; one that came from the network (a trusted Remote-Party-ID/P-Asserted-Identity of a request or, since 1.9.37,
+ * of a response; a Diversion) may hold '"', '<', '>', '@', '\\', a space or bytes >= 0x80, and unescaped would make the
+ * header unparseable for the far end, which may then refuse the whole message. ast_uri_encode(..., 0), used before,
+ * escaped only control bytes and '%'. A number as phones send it (digits, '+', '*', letters) is unchanged. out is cut
+ * at outlen, never in the middle of an escape. */
+static void sofia_uri_encode_user(const char *in, char *out, size_t outlen)
+{
+	static const char keep[] = "-_.!~*'()&=+$,;?/";
+	size_t o = 0;
+
+	if (!out || !outlen) {
+		return;
+	}
+	for (; in && *in; in++) {
+		unsigned char c = (unsigned char) *in;
+
+		if ((c >= '0' && c <= '9') || (c >= 'A' && c <= 'Z') || (c >= 'a' && c <= 'z') || strchr(keep, c)) {
+			if (o + 1 >= outlen) {
+				break;
+			}
+			out[o++] = (char) c;
+		} else {
+			if (o + 3 >= outlen) {
+				break;
+			}
+			snprintf(out + o, 4, "%%%02X", c);
+			o += 3;
+		}
+	}
+	out[o] = '\0';
+}
+
 static void sofia_quoted_name_sanitize(char *s)
 {
 	char *r, *w;
@@ -12109,6 +12486,8 @@ static void sofia_process_invite(nua_t *nua, nua_handle_t *nh, struct sofia_pvt 
 
 	/* Capture transport-source for ${SIPCHANINFO(peerip|recvip)} */
 	sofia_get_source_addr(sip, &pvt->last_src_addr);
+	/* and the transport it came over, for ${CHANNEL(secure_signaling)} */
+	sofia_request_transport(nua, sip, pvt->sig_transport, sizeof(pvt->sig_transport));
 
 	/* Resolve our per-interface source IP for this inbound dialog. sofia_generate_sdp
 	 * and the Contact/From builders fall back to the bound socket address, which on a
@@ -12908,73 +13287,64 @@ static void sofia_process_options(nua_t *nua, nua_handle_t *nh, struct sofia_pvt
 	sofia_reap_unbound_handle(nh);
 }
 
-/* Append to pvt->initreq_headers, preserving wire order so SIP_HEADER(name, N)
- * returns the Nth occurrence. */
-static void sofia_initreq_append(struct sofia_pvt *pvt, const char *name, const char *value)
-{
-	struct ast_variable *v, *cur;
+/* Snapshot every header of the inbound INVITE, in the order of the message, for ${SIP_HEADER(name[|N])} (and the
+ * from/uri/useragent of SIPCHANINFO/CHANNEL). Each header is kept under its full name (a compact form, f: or m:,
+ * arrives under From or Contact) with its value as the stack encodes it (a list header as "INVITE, ACK, BYE"); an
+ * unknown header (X-*, P-Asserted-Identity, Remote-Party-ID, Diversion...) with its name and value as they came.
+ * chan_sip reads the raw request (get_header), so any header is there. This used to keep only From, To, Call-ID,
+ * Contact, User-Agent, Subject, Via and the unknown headers: SIP_HEADER(Allow), (Privacy), (Supported)... gave ""
+ * sofia-sip links every fragment of a parsed message in order (h_succ), from the request line, which
+ * heads it, to the separator and the payload; those three and an unparseable line (sip_error) are not headers.
+ * Caller owns pvt. */
+#define SOFIA_INITREQ_MAX_HEADERS 64	/* chan_sip's SIP_MAX_HEADERS: the headers it read of a request */
 
-	if (!pvt || !name || !value) {
-		return;
-	}
-	v = ast_variable_new(name, value, "");
-	if (!v) {
-		return;
-	}
-	if (!pvt->initreq_headers) {
-		pvt->initreq_headers = v;
-		return;
-	}
-	for (cur = pvt->initreq_headers; cur->next; cur = cur->next) {
-		;
-	}
-	cur->next = v;
-}
-
-/* Snapshot inbound INVITE headers for dialplan ${SIP_HEADER(name)}: From/To/
- * Call-ID/Contact/Via/User-Agent/Subject + every sip_unknown entry (X-*, PAI,
- * RPID, Diversion — sofia parks unrecognized headers there). Caller owns pvt. */
 static void sofia_pvt_snapshot_initreq(struct sofia_pvt *pvt, sip_t const *sip)
 {
-	if (!pvt || !sip || !pvt->home) {
+	msg_header_t const *h;
+	struct ast_variable *tail = NULL, *v;
+	int kept = 0;
+
+	if (!pvt || !sip || !pvt->home || !sip->sip_request) {
 		return;
 	}
+	/* Built here with its own tail (one pass, linear): a hostile INVITE with thousands of short headers used to cost
+	 * a walk of the list per header on sofia_thread. At most SOFIA_INITREQ_MAX_HEADERS are kept, as chan_sip read
+	 * at most SIP_MAX_HEADERS of a request; the rest are not readable by SIP_HEADER. */
+	for (tail = pvt->initreq_headers; tail && tail->next; tail = tail->next) {
+		;
+	}
+	for (h = (msg_header_t const *) sip->sip_request; h && kept < SOFIA_INITREQ_MAX_HEADERS; h = h->sh_succ) {
+		msg_hclass_t const *hc = h->sh_class;
+		const char *name = NULL, *value = NULL;
 
-	if (sip->sip_from) {
-		sofia_initreq_append(pvt, "From",
-			sip_header_as_string(pvt->home, (sip_header_t const *)sip->sip_from));
-	}
-	if (sip->sip_to) {
-		sofia_initreq_append(pvt, "To",
-			sip_header_as_string(pvt->home, (sip_header_t const *)sip->sip_to));
-	}
-	if (sip->sip_call_id && sip->sip_call_id->i_id) {
-		sofia_initreq_append(pvt, "Call-ID", sip->sip_call_id->i_id);
-	}
-	if (sip->sip_contact) {
-		sofia_initreq_append(pvt, "Contact",
-			sip_header_as_string(pvt->home, (sip_header_t const *)sip->sip_contact));
-	}
-	if (sip->sip_user_agent && sip->sip_user_agent->g_string) {
-		sofia_initreq_append(pvt, "User-Agent", sip->sip_user_agent->g_string);
-	}
-	if (sip->sip_subject && sip->sip_subject->g_string) {
-		sofia_initreq_append(pvt, "Subject", sip->sip_subject->g_string);
-	}
-	{
-		sip_via_t const *via;
-		for (via = sip->sip_via; via; via = via->v_next) {
-			sofia_initreq_append(pvt, "Via",
-				sip_header_as_string(pvt->home, (sip_header_t const *)via));
+		if (!hc || hc == sip_request_class || hc == sip_status_class || hc == sip_separator_class
+		    || hc == sip_payload_class || hc == sip_error_class) {
+			continue;
 		}
-	}
-	{
-		sip_unknown_t const *un;
-		for (un = sip->sip_unknown; un; un = un->un_next) {
-			if (un->un_name && un->un_value) {
-				sofia_initreq_append(pvt, un->un_name, un->un_value);
-			}
+		if (hc == sip_unknown_class) {
+			sip_unknown_t const *un = (sip_unknown_t const *) h;
+
+			name = un->un_name;
+			value = un->un_value;
+		} else if (hc->hc_name && hc->hc_name[0]) {
+			name = hc->hc_name;
+			value = sip_header_as_string(pvt->home, (sip_header_t const *) h);	/* NULL if it cannot be encoded */
 		}
+		if (ast_strlen_zero(name) || !value || !(v = ast_variable_new(name, value, ""))) {
+			continue;
+		}
+		if (tail) {
+			tail->next = v;
+		} else {
+			pvt->initreq_headers = v;
+		}
+		tail = v;
+		kept++;
+	}
+	if (h && kept >= SOFIA_INITREQ_MAX_HEADERS) {
+		ast_debug(1, "Sofia: INVITE '%s' has more than %d headers; SIP_HEADER() reads the first %d\n",
+			sip->sip_call_id && sip->sip_call_id->i_id ? sip->sip_call_id->i_id : "", SOFIA_INITREQ_MAX_HEADERS,
+			SOFIA_INITREQ_MAX_HEADERS);
 	}
 }
 
@@ -13039,8 +13409,8 @@ static struct ast_custom_function sofia_sip_header_function = {
 	.read = func_sofia_sip_header_read,
 };
 
-/* Add name to domain_list if non-empty and not already present. */
-static void sofia_domain_list_add(const char *name)
+/* Add name to domain_list if non-empty and not already present. automatic: autodomain added it (sip show domains). */
+static void sofia_domain_list_add(const char *name, int automatic)
 {
 	struct sofia_domain *d;
 
@@ -13055,6 +13425,7 @@ static void sofia_domain_list_add(const char *name)
 		return;
 	}
 	ast_copy_string(d->domain, name, sizeof(d->domain));
+	d->automatic = automatic;
 	AST_LIST_LOCK(&domain_list);
 	AST_LIST_INSERT_TAIL(&domain_list, d, list);
 	AST_LIST_UNLOCK(&domain_list);
@@ -13148,17 +13519,23 @@ static int func_sofia_sippeer(struct ast_channel *chan, const char *cmd,
 	ast_mutex_lock(&peer->lock);
 
 	if (!strcasecmp(colname, "ip")) {
-		struct ast_sockaddr addr;
-		if (!strcasecmp(peer->host, "dynamic") && peer->registered) {
-			addr = peer->src_addr;
-		} else {
-			addr = peer->addr;
+		/* peer->addr is never written in chan_sofia: src_addr holds the address of a registered peer and the
+		 * host= of a static one (sofia_dnsmgr_setup_peer). A static peer gave "(null)" here when this read
+		 * peer->addr. An unregistered dynamic peer has none: "(null)", as chan_sip's empty peer->addr. */
+		struct ast_sockaddr addr = peer->src_addr;
+		if (!strcasecmp(peer->host, "dynamic") && !peer->registered) {
+			ast_sockaddr_setnull(&addr);
 		}
 		ast_copy_string(buf, ast_sockaddr_stringify_addr(&addr), len);
 	} else if (!strcasecmp(colname, "port")) {
-		struct ast_sockaddr addr = (!strcasecmp(peer->host, "dynamic") && peer->registered)
-			? peer->src_addr : peer->addr;
-		snprintf(buf, len, "%u", ast_sockaddr_port(&addr));
+		/* the port of that address; a static peer's src_addr is parsed without one, so its port= */
+		int port = 0;
+		if (strcasecmp(peer->host, "dynamic")) {
+			port = ast_sockaddr_port(&peer->src_addr) ? ast_sockaddr_port(&peer->src_addr) : peer->port;
+		} else if (peer->registered) {
+			port = ast_sockaddr_port(&peer->src_addr);
+		}
+		snprintf(buf, len, "%d", port);
 	} else if (!strcasecmp(colname, "status")) {
 		switch (peer->peer_status) {
 		case PEER_REACHABLE:
@@ -13251,6 +13628,48 @@ static int func_sofia_sippeer(struct ast_channel *chan, const char *cmd,
 		snprintf(buf, len, "%d", peer->qualifytimeout);
 	} else if (!strcasecmp(colname, "lastms")) {
 		snprintf(buf, len, "%d", peer->lastms);
+	} else if (!strcasecmp(colname, "language")) {
+		/* The items below are chan_sip's function_sippeer ones that this function lacked, with its output
+		 * format: the peer's language=, regexten=, call-limit, busylevel, Max-Forwards, setvar/header
+		 * variables and codec order. */
+		ast_copy_string(buf, peer->language, len);
+	} else if (!strcasecmp(colname, "regexten")) {
+		ast_copy_string(buf, peer->regexten, len);
+	} else if (!strcasecmp(colname, "limit")) {
+		snprintf(buf, len, "%d", peer->call_limit);
+	} else if (!strcasecmp(colname, "busylevel")) {
+		snprintf(buf, len, "%d", peer->busy_level);
+	} else if (!strcasecmp(colname, "maxforwards")) {
+		snprintf(buf, len, "%d", peer->maxforwards);
+	} else if (!strcasecmp(colname, "mailbox")) {
+		/* Every mailbox= of the peer as chan_sip's peer_mailboxes_to_str: "box@context", comma-separated. */
+		struct sofia_mailbox *mb;
+		struct ast_str *mailbox_str = ast_str_alloca(512);
+		AST_LIST_TRAVERSE(&peer->mailboxes, mb, list) {
+			ast_str_append(&mailbox_str, 0, "%s%s%s%s", mb->mailbox,
+				ast_strlen_zero(mb->context) ? "" : "@", mb->context,
+				AST_LIST_NEXT(mb, list) ? "," : "");
+		}
+		ast_copy_string(buf, ast_str_buffer(mailbox_str), len);
+	} else if (!strncasecmp(colname, "chanvar[", 8)) {
+		/* SIPPEER(<peer>,chanvar[<name>]): the value of a setvar= (or header= kept as __SIPADDHEADERpreNN)
+		 * variable. The list is LIFO like chan_sip's add_var and, like it, the last match in the list wins. */
+		char *chanvar = ast_strdupa(colname + 8);
+		struct ast_variable *v;
+		chanvar = strsep(&chanvar, "]");
+		for (v = peer->chanvars; v; v = v->next) {
+			if (!strcasecmp(v->name, chanvar)) {
+				ast_copy_string(buf, v->value, len);
+			}
+		}
+	} else if (!strncasecmp(colname, "codec[", 6)) {
+		/* SIPPEER(<peer>,codec[<n>]): the n-th codec (0-based) in the order of the peer's allow= lines. */
+		char *codecnum = ast_strdupa(colname + 6);
+		format_t codec;
+		codecnum = strsep(&codecnum, "]");
+		if ((codec = ast_codec_pref_index(&peer->prefs, atoi(codecnum)))) {
+			ast_copy_string(buf, ast_getformatname(codec), len);
+		}
 	}
 	/* unknown colname -> empty buf + return 0 (chan_sip parity) */
 
@@ -13265,8 +13684,154 @@ static struct ast_custom_function sofia_sippeer_function = {
 	.read = func_sofia_sippeer,
 };
 
-/* ${SIPCHANINFO(item)} — current Sofia channel info. peerip + recvip both map to
- * last_src_addr (the NUA layer hides the chan_sip SDP-c=-vs-rport distinction). */
+/* The URI of a From/To/Contact header value (RFC 3261 §20.10): what is inside the <> of a name-addr (a quoted
+ * display name may hold a '<', so it is skipped first), else the addr-spec up to its first ';', since without <>
+ * the parameters are the header's. strip_params also drops the URI's own parameters, as chan_sip's
+ * remove_uri_parameters (from the first ';' after the '@'). buf is "" when there is no value. */
+static void sofia_header_value_uri(const char *value, int strip_params, char *buf, size_t len)
+{
+	char *s, *start, *end;
+
+	buf[0] = '\0';
+	if (ast_strlen_zero(value)) {
+		return;
+	}
+	s = ast_strdupa(ast_skip_blanks(value));
+	start = s;
+	if (*start == '"') {
+		for (start++; *start && *start != '"'; start++) {
+			if (*start == '\\' && start[1]) {
+				start++;
+			}
+		}
+	}
+	if ((start = strchr(start, '<'))) {
+		start++;
+		if ((end = strchr(start, '>'))) {
+			*end = '\0';
+		}
+	} else {
+		start = s;
+		if ((end = strchr(start, ';'))) {
+			*end = '\0';
+		}
+		ast_trim_blanks(start);
+	}
+	if (strip_params) {
+		char *at = strchr(start, '@');
+		if ((end = strchr(at ? at : start, ';'))) {
+			*end = '\0';
+		}
+	}
+	ast_copy_string(buf, start, len);
+}
+
+/* The first header of that name in the inbound INVITE (pvt->initreq_headers), or NULL. Caller holds pvt->lock. */
+static const char *sofia_initreq_header(struct sofia_pvt *pvt, const char *name)
+{
+	struct ast_variable *v;
+
+	for (v = pvt->initreq_headers; v; v = v->next) {
+		if (!strcasecmp(v->name, name)) {
+			return v->value;
+		}
+	}
+	return NULL;
+}
+
+/* The items ${SIPCHANINFO(item)} and ${CHANNEL(item)} both answer, from the same data as chan_sip's
+ * function_sipchaninfo_read and sip_acf_channel_read (one set of pvt fields there):
+ *   peerip, recvip  the far end's address. Inbound: the source of its INVITE (Via received/rport); the stack does
+ *                   not keep chan_sip's separate send-to address (p->sa), so both give that source. Outbound: the
+ *                   address the call was sent to, as chan_sip's create_addr_from_peer: the source of the
+ *                   registration it rang, else the peer's address.
+ *   from            the URI of the From of an inbound call, as chan_sip (check_user_full); "" on an outbound one.
+ *   uri             the far end's Contact URI without its parameters, as chan_sip (remove_uri_parameters): the
+ *                   Contact of an inbound INVITE; on an outbound call the Request-URI it was sent to.
+ *   useragent       the User-Agent of an inbound INVITE; on an outbound call, the one of the device it rang (from
+ *                   its registration).
+ *   peername        the account of the call.
+ *   t38passthrough  "1" while T.38 is offered or in use on the call, else "0" (chan_sip: t38.state != T38_DISABLED).
+ * Returns 0 for one of these items (buf may be ""), -1 for any other. Caller holds pvt->lock; it takes the
+ * contact lock and peer->lock inside it, as the other readers do (pvt->lock first). */
+static int sofia_chaninfo_item(struct sofia_pvt *pvt, const char *item, char *buf, size_t len)
+{
+	buf[0] = '\0';
+	if (!strcasecmp(item, "peerip") || !strcasecmp(item, "recvip")) {
+		struct ast_sockaddr addr;
+
+		ast_sockaddr_setnull(&addr);
+		if (!pvt->outgoing) {
+			ast_sockaddr_copy(&addr, &pvt->last_src_addr);
+		} else {
+			if (pvt->active_contact) {
+				ao2_lock(pvt->active_contact);
+				ast_sockaddr_copy(&addr, &pvt->active_contact->src_addr);
+				ao2_unlock(pvt->active_contact);
+			}
+			if (ast_sockaddr_isnull(&addr) && pvt->peer) {
+				/* src_addr: the registration's source, or a static peer's host= (peer->addr is never written) */
+				ast_mutex_lock(&pvt->peer->lock);
+				ast_sockaddr_copy(&addr, &pvt->peer->src_addr);
+				ast_mutex_unlock(&pvt->peer->lock);
+			}
+		}
+		if (!ast_sockaddr_isnull(&addr)) {
+			ast_copy_string(buf, ast_sockaddr_stringify_addr(&addr), len);
+		}
+	} else if (!strcasecmp(item, "from")) {
+		if (!pvt->outgoing) {
+			sofia_header_value_uri(sofia_initreq_header(pvt, "From"), 0, buf, len);
+		}
+	} else if (!strcasecmp(item, "uri")) {
+		if (!pvt->outgoing) {
+			sofia_header_value_uri(sofia_initreq_header(pvt, "Contact"), 1, buf, len);
+		} else {
+			sofia_header_value_uri(pvt->ruri, 1, buf, len);
+		}
+	} else if (!strcasecmp(item, "useragent")) {
+		if (!pvt->outgoing) {
+			ast_copy_string(buf, S_OR(sofia_initreq_header(pvt, "User-Agent"), ""), len);
+		} else if (pvt->active_contact) {
+			ao2_lock(pvt->active_contact);
+			ast_copy_string(buf, pvt->active_contact->user_agent, len);
+			ao2_unlock(pvt->active_contact);
+		}
+	} else if (!strcasecmp(item, "peername")) {
+		/* Snapshot peer->name under peer->lock (reload-UAF; pvt->lock doesn't cover it). */
+		if (pvt->peer) {
+			ast_mutex_lock(&pvt->peer->lock);
+			ast_copy_string(buf, pvt->peer->name, len);
+			ast_mutex_unlock(&pvt->peer->lock);
+		}
+	} else if (!strcasecmp(item, "t38passthrough")) {
+		ast_copy_string(buf, pvt->t38_state != SOFIA_T38_DISABLED ? "1" : "0", len);
+	} else {
+		return -1;
+	}
+	return 0;
+}
+
+/* The pvt of a Sofia channel, with a reference (the caller drops it), or NULL. The channel lock only covers
+ * reading tech_pvt; the pvt (and its RTP instances, destroyed in sofia_pvt_destructor only) then stay valid for
+ * the reference's life even if the channel hangs up meanwhile. */
+static struct sofia_pvt *sofia_chan_pvt_ref(struct ast_channel *chan)
+{
+	struct sofia_pvt *pvt = NULL;
+
+	if (!chan) {
+		return NULL;
+	}
+	ast_channel_lock(chan);
+	if (chan->tech == &sofia_tech && chan->tech_pvt) {
+		pvt = chan->tech_pvt;
+		ao2_ref(pvt, +1);
+	}
+	ast_channel_unlock(chan);
+	return pvt;
+}
+
+/* ${SIPCHANINFO(item)}: the items of sofia_chaninfo_item. An unknown item gives "" and 0. */
 static int func_sofia_sipchaninfo(struct ast_channel *chan, const char *cmd,
 		char *data, char *buf, size_t len)
 {
@@ -13280,42 +13845,206 @@ static int func_sofia_sipchaninfo(struct ast_channel *chan, const char *cmd,
 		ast_log(LOG_WARNING, "SIPCHANINFO must be called on a Sofia channel\n");
 		return -1;
 	}
-	pvt = chan->tech_pvt;
-	if (!pvt) {
+	if (!(pvt = sofia_chan_pvt_ref(chan))) {
 		return -1;
 	}
-
-	buf[0] = '\0';
 	ast_mutex_lock(&pvt->lock);
-	if (!strcasecmp(data, "peerip") || !strcasecmp(data, "recvip")) {
-		ast_copy_string(buf, ast_sockaddr_stringify_addr(&pvt->last_src_addr), len);
-	} else if (!strcasecmp(data, "from") || !strcasecmp(data, "useragent")) {
-		const char *target = !strcasecmp(data, "from") ? "From" : "User-Agent";
-		struct ast_variable *v;
-		for (v = pvt->initreq_headers; v; v = v->next) {
-			if (!strcasecmp(v->name, target)) {
-				ast_copy_string(buf, v->value, len);
-				break;
+	sofia_chaninfo_item(pvt, data, buf, len);	/* unknown item -> empty buf + return 0 */
+	ast_mutex_unlock(&pvt->lock);
+	ao2_ref(pvt, -1);
+	return 0;
+}
+
+/* The RTP instance of the stream named in ${CHANNEL(rtpdest|<stream>)} (and rtpsource, rtpqos): audio (the default), video
+ * (on the audio instance when WebRTC bundles it, RFC 8843), text (none: chan_sofia carries no T.140 stream). *bad is
+ * set for any other name. Caller holds pvt->lock. */
+static struct ast_rtp_instance *sofia_stream_rtp(struct sofia_pvt *pvt, const char *type, int *bad)
+{
+	*bad = 0;
+	if (ast_strlen_zero(type) || !strcasecmp(type, "audio")) {
+		return pvt->rtp;
+	} else if (!strcasecmp(type, "video")) {
+		return pvt->webrtc_video_bundled ? pvt->rtp : pvt->vrtp;
+	} else if (!strcasecmp(type, "text")) {
+		return NULL;
+	}
+	*bad = 1;
+	return NULL;
+}
+
+/* ${CHANNEL(item[|stream[|field]])} on a Sofia channel: what chan_sip's sip_acf_channel_read answers. The arguments
+ * are separated with '|', as every AST_STANDARD_APP_ARGS of this tree (include/gabpbx/app.h), chan_sip's reader too.
+ *   peerip, recvip, from, uri, useragent, peername, t38passthrough  as ${SIPCHANINFO()} (sofia_chaninfo_item).
+ *   rtpdest[|audio|video|text]    the address:port the stream's media goes to ("" without that stream, or while
+ *                                 it has no address: chan_sofia makes the video instance for a call without video).
+ *   rtpsource[|audio|video|text]  our address:port for it; when the socket is bound to no single address, the one
+ *                                 the call uses (pvt->ourip), else, as chan_sip, the one the kernel routes towards
+ *                                 the far end.
+ *   rtpqos[|stream[|field]]       the RTCP statistics of the stream: all of them as one line ("all" or no field),
+ *                                 or one field (txcount, rxjitter, rtt, local_ssrc...), as chan_sip.
+ *   secure_signaling              "1" when the call's signaling goes over TLS or a secure WebSocket (wss), else "".
+ *   secure_media                  "1" when its audio is SRTP (SDES or the DTLS-SRTP of WebRTC), else "".
+ * Returns -1 for an unknown item or stream name, which func_channel turns into its "Unknown or unavailable item"
+ * warning, as with chan_sip. Called with no lock held. */
+static int sofia_func_channel_read(struct ast_channel *chan, const char *funcname, char *preparse, char *buf, size_t buflen)
+{
+	struct sofia_pvt *pvt;
+	char *parse = ast_strdupa(S_OR(preparse, ""));
+	int res = 0;
+	AST_DECLARE_APP_ARGS(args,
+		AST_APP_ARG(param);
+		AST_APP_ARG(type);
+		AST_APP_ARG(field);
+	);
+
+	if (ast_strlen_zero(parse)) {
+		ast_log(LOG_ERROR, "Cannot call %s without arguments\n", funcname);
+		return -1;
+	}
+	AST_STANDARD_APP_ARGS(args, parse);
+	if (!(pvt = sofia_chan_pvt_ref(chan))) {
+		return -1;
+	}
+	memset(buf, 0, buflen);
+	ast_mutex_lock(&pvt->lock);
+
+	if (!sofia_chaninfo_item(pvt, args.param, buf, buflen)) {
+		/* one of the SIPCHANINFO items */
+	} else if (!strcasecmp(args.param, "rtpdest") || !strcasecmp(args.param, "rtpsource")) {
+		int bad;
+		struct ast_rtp_instance *stream = sofia_stream_rtp(pvt, args.type, &bad);
+
+		if (bad) {
+			res = -1;
+		} else if (stream) {	/* no such stream: "" and 0, as chan_sip */
+			struct ast_sockaddr addr;
+
+			if (!strcasecmp(args.param, "rtpdest")) {
+				ast_rtp_instance_get_remote_address(stream, &addr);
+			} else {
+				ast_rtp_instance_get_local_address(stream, &addr);
+				if (ast_sockaddr_isnull(&addr) || ast_sockaddr_is_any(&addr)) {
+					int port = ast_sockaddr_isnull(&addr) ? 0 : ast_sockaddr_port(&addr);
+
+					if (!ast_sockaddr_isnull(&pvt->ourip)) {
+						ast_sockaddr_copy(&addr, &pvt->ourip);
+					} else {
+						struct ast_sockaddr dest;
+
+						ast_rtp_instance_get_remote_address(stream, &dest);
+						ast_ouraddrfor(&dest, &addr);
+					}
+					ast_sockaddr_set_port(&addr, port);
+				}
+			}
+			/* an instance with no address yet (the video one of a call without video) gives "", not "(null)" */
+			snprintf(buf, buflen, "%s", ast_sockaddr_isnull(&addr) ? "" : ast_sockaddr_stringify(&addr));
+		}
+	} else if (!strcasecmp(args.param, "rtpqos")) {
+		int bad;
+		struct ast_rtp_instance *rtp = sofia_stream_rtp(pvt, args.type, &bad);
+
+		if (bad) {
+			res = -1;
+		} else if (!rtp) {
+			/* no such stream: "" (chan_sip handed the NULL instance to the RTP engine) */
+		} else if (ast_strlen_zero(args.field) || !strcasecmp(args.field, "all")) {
+			char quality_buf[AST_MAX_USER_FIELD];
+
+			if (!ast_rtp_instance_get_quality(rtp, AST_RTP_INSTANCE_STAT_FIELD_QUALITY, quality_buf, sizeof(quality_buf))) {
+				res = -1;
+			} else {
+				ast_copy_string(buf, quality_buf, buflen);
+			}
+		} else {
+			struct ast_rtp_instance_stats stats;
+			int i;
+			struct {
+				const char *name;
+				enum { SOFIA_QOS_INT, SOFIA_QOS_DBL } type;
+				union {
+					unsigned int *i4;
+					double *d8;
+				};
+			} lookup[] = {
+				{ "txcount",               SOFIA_QOS_INT, { .i4 = &stats.txcount, }, },
+				{ "rxcount",               SOFIA_QOS_INT, { .i4 = &stats.rxcount, }, },
+				{ "txjitter",              SOFIA_QOS_DBL, { .d8 = &stats.txjitter, }, },
+				{ "rxjitter",              SOFIA_QOS_DBL, { .d8 = &stats.rxjitter, }, },
+				{ "remote_maxjitter",      SOFIA_QOS_DBL, { .d8 = &stats.remote_maxjitter, }, },
+				{ "remote_minjitter",      SOFIA_QOS_DBL, { .d8 = &stats.remote_minjitter, }, },
+				{ "remote_normdevjitter",  SOFIA_QOS_DBL, { .d8 = &stats.remote_normdevjitter, }, },
+				{ "remote_stdevjitter",    SOFIA_QOS_DBL, { .d8 = &stats.remote_stdevjitter, }, },
+				{ "local_maxjitter",       SOFIA_QOS_DBL, { .d8 = &stats.local_maxjitter, }, },
+				{ "local_minjitter",       SOFIA_QOS_DBL, { .d8 = &stats.local_minjitter, }, },
+				{ "local_normdevjitter",   SOFIA_QOS_DBL, { .d8 = &stats.local_normdevjitter, }, },
+				{ "local_stdevjitter",     SOFIA_QOS_DBL, { .d8 = &stats.local_stdevjitter, }, },
+				{ "txploss",               SOFIA_QOS_INT, { .i4 = &stats.txploss, }, },
+				{ "rxploss",               SOFIA_QOS_INT, { .i4 = &stats.rxploss, }, },
+				{ "remote_maxrxploss",     SOFIA_QOS_DBL, { .d8 = &stats.remote_maxrxploss, }, },
+				{ "remote_minrxploss",     SOFIA_QOS_DBL, { .d8 = &stats.remote_minrxploss, }, },
+				{ "remote_normdevrxploss", SOFIA_QOS_DBL, { .d8 = &stats.remote_normdevrxploss, }, },
+				{ "remote_stdevrxploss",   SOFIA_QOS_DBL, { .d8 = &stats.remote_stdevrxploss, }, },
+				{ "local_maxrxploss",      SOFIA_QOS_DBL, { .d8 = &stats.local_maxrxploss, }, },
+				{ "local_minrxploss",      SOFIA_QOS_DBL, { .d8 = &stats.local_minrxploss, }, },
+				{ "local_normdevrxploss",  SOFIA_QOS_DBL, { .d8 = &stats.local_normdevrxploss, }, },
+				{ "local_stdevrxploss",    SOFIA_QOS_DBL, { .d8 = &stats.local_stdevrxploss, }, },
+				{ "rtt",                   SOFIA_QOS_DBL, { .d8 = &stats.rtt, }, },
+				{ "maxrtt",                SOFIA_QOS_DBL, { .d8 = &stats.maxrtt, }, },
+				{ "minrtt",                SOFIA_QOS_DBL, { .d8 = &stats.minrtt, }, },
+				{ "normdevrtt",            SOFIA_QOS_DBL, { .d8 = &stats.normdevrtt, }, },
+				{ "stdevrtt",              SOFIA_QOS_DBL, { .d8 = &stats.stdevrtt, }, },
+				{ "local_ssrc",            SOFIA_QOS_INT, { .i4 = &stats.local_ssrc, }, },
+				{ "remote_ssrc",           SOFIA_QOS_INT, { .i4 = &stats.remote_ssrc, }, },
+				{ NULL, },
+			};
+
+			if (ast_rtp_instance_get_stats(rtp, &stats, AST_RTP_INSTANCE_STAT_ALL)) {
+				res = -1;
+			} else {
+				res = -1;
+				for (i = 0; lookup[i].name; i++) {
+					if (!strcasecmp(args.field, lookup[i].name)) {
+						if (lookup[i].type == SOFIA_QOS_INT) {
+							snprintf(buf, buflen, "%u", *lookup[i].i4);
+						} else {
+							snprintf(buf, buflen, "%f", *lookup[i].d8);
+						}
+						res = 0;
+						break;
+					}
+				}
+				if (res) {
+					ast_log(LOG_WARNING, "Unrecognized argument '%s' to %s\n", preparse, funcname);
+				}
 			}
 		}
-	} else if (!strcasecmp(data, "uri")) {
-		ast_copy_string(buf, S_OR(pvt->ruri, ""), len);
-	} else if (!strcasecmp(data, "peername")) {
-		/* Snapshot peer->name under peer->lock (reload-UAF; pvt->lock doesn't cover it). */
-		if (pvt->peer) {
-			char l_peername[256];
+	} else if (!strcasecmp(args.param, "secure_signaling")) {
+		char transport[8] = "";
+
+		if (!pvt->outgoing) {
+			ast_copy_string(transport, pvt->sig_transport, sizeof(transport));
+		} else if (pvt->active_contact) {
+			ao2_lock(pvt->active_contact);
+			ast_copy_string(transport, pvt->active_contact->transport, sizeof(transport));
+			ao2_unlock(pvt->active_contact);
+		} else if (pvt->peer) {
+			/* a static peer: the transport= the call was routed with (as the media-profile choice does) */
 			ast_mutex_lock(&pvt->peer->lock);
-			ast_copy_string(l_peername, pvt->peer->name, sizeof(l_peername));
+			ast_copy_string(transport, S_OR(pvt->peer->reg_transport, sofia_transport_name(pvt->peer->transport)),
+				sizeof(transport));
 			ast_mutex_unlock(&pvt->peer->lock);
-			ast_copy_string(buf, l_peername, len);
 		}
-	} else if (!strcasecmp(data, "t38passthrough")) {
-		/* Not exposed via SIPCHANINFO yet; reports 0 for compatibility. */
-		ast_copy_string(buf, "0", len);
+		snprintf(buf, buflen, "%s", (!strcasecmp(transport, "tls") || !strcasecmp(transport, "wss")) ? "1" : "");
+	} else if (!strcasecmp(args.param, "secure_media")) {
+		snprintf(buf, buflen, "%s", (pvt->srtp || pvt->is_webrtc) ? "1" : "");
+	} else {
+		res = -1;
 	}
-	/* unknown item -> empty buf + return 0 (chan_sip parity) */
+
 	ast_mutex_unlock(&pvt->lock);
-	return 0;
+	ao2_ref(pvt, -1);
+	return res;
 }
 
 static struct ast_custom_function sofia_sipchaninfo_function = {
@@ -17045,7 +17774,7 @@ static void sofia_build_from(struct sofia_pvt *pvt, char *buf, size_t len)
 	char fromuser_enc[128];
 	int have_fromuser = (pvt && pvt->peer && !ast_strlen_zero(pvt->peer->fromuser));
 	if (have_fromuser) {
-		ast_uri_encode(pvt->peer->fromuser, fromuser_enc, sizeof(fromuser_enc), 0);
+		sofia_uri_encode_user(pvt->peer->fromuser, fromuser_enc, sizeof(fromuser_enc));
 		final_user = fromuser_enc;
 	}
 
@@ -17118,7 +17847,7 @@ static void sofia_build_contact(struct sofia_pvt *pvt, char *buf, size_t len)
 		user = "asterisk";
 	}
 
-	ast_uri_encode(user, encoded_user, sizeof(encoded_user), 0);
+	sofia_uri_encode_user(user, encoded_user, sizeof(encoded_user));
 
 	if (pvt && !ast_sockaddr_isnull(&pvt->ourip)) {
 		ast_copy_string(host_port, ast_sockaddr_stringify(&pvt->ourip),
@@ -17189,7 +17918,7 @@ static int sofia_resolve_identity(struct sofia_pvt *pvt, char **lid_num_out,
 		lid_name_src = lid_num_src;
 	}
 
-	ast_uri_encode(lid_num_src, lid_num_buf, sizeof(lid_num_buf), 0);
+	sofia_uri_encode_user(lid_num_src, lid_num_buf, sizeof(lid_num_buf));
 	ast_copy_string(lid_name_buf, lid_name_src, sizeof(lid_name_buf));
 	/* Strip chars that would break the quoted-string the From/RPID/PAI builders
 	 * stamp this name into (hostile/malformed caller name -> unparseable request). */
@@ -17421,7 +18150,7 @@ static int sofia_add_diversion(struct sofia_pvt *pvt, char *header_buf, size_t h
 	 * From/RPID/PAI builders; a no-op on a forced digit DID. */
 	char dnum_enc[256];
 	char dname_san[256];
-	ast_uri_encode(diverting_number, dnum_enc, sizeof(dnum_enc), 0);
+	sofia_uri_encode_user(diverting_number, dnum_enc, sizeof(dnum_enc));
 	diverting_number = dnum_enc;
 	if (!ast_strlen_zero(diverting_name)) {
 		ast_copy_string(dname_san, diverting_name, sizeof(dname_san));
@@ -17694,8 +18423,10 @@ static int sofia_get_rpid(struct sofia_pvt *pvt, sip_t const *sip)
 			return 0;
 		}
 		start = end;
-		while (--end >= cid_name && *end < 33) {
-			*end = '\0';
+		/* trim the blanks before '<' without stepping before the buffer (the old --end >= cid_name walked to
+		 * tmp - 1 when '<' was the first byte) */
+		while (end > cid_name && (unsigned char) end[-1] < 33) {
+			*--end = '\0';
 		}
 	}
 
@@ -17768,6 +18499,76 @@ static int sofia_get_rpid(struct sofia_pvt *pvt, sip_t const *sip)
 		pvt->owner->caller.id.name.presentation = callingpres;
 	}
 	return 1;
+}
+
+/* The identity of who answers an INVITE we sent, as chan_sip's handle_response_invite (chan_sip.c:21551,
+ * 21627, 21687). In a 180 or 183, a trusted Remote-Party-ID or P-Asserted-Identity (the account's trustrpid;
+ * sofia_get_rpid, which also makes it the channel's caller id, as chan_sip's get_rpid does) queues a connected line
+ * update when it changed the identity. In the 200 of the initial INVITE one is queued in any case: with what such a
+ * header gave (in this 200 or an earlier 180/183), else with the account's callerid= (chan_sip's create_addr_from_peer
+ * gives the dialog the peer's cid_num/cid_name); a number or a name when there is one, or when the presentation is
+ * restricted. The presentation is pvt->callingpres, chan_sip's p->callingpres: the header's, else the caller's (set in
+ * sofia_call, as sip_call). app_dial hands the update to the caller, whose 180/183/200 then carries it. Before
+ * this the caller never learnt who answered. owner: the channel to update (the fork master's for a fork branch),
+ * referenced by the caller. No lock held on entry: sofia_get_rpid and the queue lock the channel. */
+static void sofia_response_identity(struct sofia_pvt *pvt, struct ast_channel *owner, sip_t const *sip, int status)
+{
+	char old_num[80], old_name[80], num[80] = "", name[80] = "";
+	int old_pres, pres, rpid, changed, seen;
+	struct ast_party_connected_line connected;
+	struct ast_set_party_connected_line update_connected;
+
+	if (!pvt || !owner || !sip || (status != 180 && status != 183 && status != 200)) {
+		return;
+	}
+	ast_mutex_lock(&pvt->lock);
+	ast_copy_string(old_num, S_OR(pvt->cid_num, ""), sizeof(old_num));
+	ast_copy_string(old_name, S_OR(pvt->cid_name, ""), sizeof(old_name));
+	old_pres = pvt->callingpres;
+	ast_mutex_unlock(&pvt->lock);
+
+	rpid = sofia_get_rpid(pvt, sip);
+
+	ast_mutex_lock(&pvt->lock);
+	if (rpid) {
+		pvt->answer_identity = 1;
+	}
+	seen = pvt->answer_identity;
+	ast_copy_string(num, S_OR(pvt->cid_num, ""), sizeof(num));
+	ast_copy_string(name, S_OR(pvt->cid_name, ""), sizeof(name));
+	pres = pvt->callingpres;
+	ast_mutex_unlock(&pvt->lock);
+	changed = rpid && (strcmp(old_num, num) || strcmp(old_name, name) || old_pres != pres);
+
+	if (status != 200) {
+		if (!changed) {
+			return;
+		}
+	} else if (!seen && pvt->peer) {
+		/* no trusted identity in any response: the account's callerid=, chan_sip's p->cid_num/cid_name */
+		ast_mutex_lock(&pvt->peer->lock);
+		ast_copy_string(num, S_OR(pvt->peer->cid_num, ""), sizeof(num));
+		ast_copy_string(name, S_OR(pvt->peer->cid_name, ""), sizeof(name));
+		ast_mutex_unlock(&pvt->peer->lock);
+	}
+	ast_party_connected_line_init(&connected);
+	memset(&update_connected, 0, sizeof(update_connected));
+	if (status != 200 || changed || !ast_strlen_zero(num) || (pres & AST_PRES_RESTRICTION) != AST_PRES_ALLOWED) {
+		update_connected.id.number = 1;
+		connected.id.number.valid = 1;
+		connected.id.number.str = num;
+		connected.id.number.presentation = pres;
+	}
+	if (status != 200 || changed || !ast_strlen_zero(name) || (pres & AST_PRES_RESTRICTION) != AST_PRES_ALLOWED) {
+		update_connected.id.name = 1;
+		connected.id.name.valid = 1;
+		connected.id.name.str = name;
+		connected.id.name.presentation = pres;
+	}
+	if (update_connected.id.number || update_connected.id.name) {
+		connected.source = AST_CONNECTED_LINE_UPDATE_SOURCE_ANSWER;
+		ast_channel_queue_connected_line_update(owner, &connected, &update_connected);
+	}
 }
 
 /* Inbound Diversion parser -> owner->redirecting + dialplan vars
@@ -21878,6 +22679,62 @@ static void sofia_event_callback(nua_event_t event, int status, char const *phra
 		}
 	}
 
+	/* storesipcause (chan_sip parity: handle_incoming, chan_sip.c:26681). Every response that a dialog of a channel
+	 * gets from the far end, any method, 1xx included, goes to MASTER_CHANNEL(HASH(SIP_CAUSE|<channel name>)) as
+	 * "SIP <code> <phrase>", so a dialplan can read why a Dial failed: ${HASH(SIP_CAUSE|<the dialed channel>)}. A
+	 * response the stack made itself (timeout, transport error: SOFIA_NTA_INTERNAL_MSG) came from nobody and is not
+	 * kept. A fork branch has no channel of its own: the fork master's is used. Only a response has a status line;
+	 * hmagic is checked against the dialogs container before use (a REGISTER/OPTIONS handle carries a peer). No
+	 * lock is held here; the function write locks what it needs. */
+	if (sofia_cfg.storesipcause && sip && sip->sip_status && !(sip->sip_flags & SOFIA_NTA_INTERNAL_MSG) && hmagic) {
+		struct sofia_pvt *sp = dialog_pvt ? dialog_pvt : sofia_pvt_ref_if_linked(hmagic);
+		struct ast_channel *cause_owner = NULL;
+
+		if (sp) {
+			ast_mutex_lock(&sp->lock);
+			cause_owner = sp->owner;
+			if (cause_owner) {
+				ast_channel_ref(cause_owner);
+			}
+			ast_mutex_unlock(&sp->lock);
+			if (!cause_owner && sp->is_fork_child && sp->fork) {
+				struct sofia_pvt *m;
+
+				ast_mutex_lock(&sp->fork->lock);
+				m = sp->fork->master;
+				if (m) {
+					ao2_ref(m, +1);
+				}
+				ast_mutex_unlock(&sp->fork->lock);
+				if (m) {
+					ast_mutex_lock(&m->lock);
+					cause_owner = m->owner;
+					if (cause_owner) {
+						ast_channel_ref(cause_owner);
+					}
+					ast_mutex_unlock(&m->lock);
+					ao2_ref(m, -1);
+				}
+			}
+			if (sp != dialog_pvt) {
+				ao2_ref(sp, -1);
+			}
+		}
+		if (cause_owner) {
+			char causevar[256], causeval[256];
+
+			ast_channel_lock(cause_owner);
+			/* '|': HASH() splits its arguments with AST_STANDARD_APP_ARGS, '|' in this tree, so the variable is the
+			 * one ${HASH(SIP_CAUSE|<channel>)} reads. chan_sip writes "HASH(SIP_CAUSE,%s)", which never reached
+			 * HASH's two-argument form here (and hash_write itself tested ',' before 1.9.37). */
+			snprintf(causevar, sizeof(causevar), "MASTER_CHANNEL(HASH(SIP_CAUSE|%s))", cause_owner->name);
+			ast_channel_unlock(cause_owner);
+			snprintf(causeval, sizeof(causeval), "SIP %d %s", status, S_OR(phrase, ""));
+			pbx_builtin_setvar_helper(cause_owner, causevar, causeval);
+			ast_channel_unref(cause_owner);
+		}
+	}
+
 	switch (event) {
 	case nua_i_invite:
 		/* hmagic set = existing dialog usage -> re-INVITE; NULL = fresh inbound INVITE.
@@ -22300,6 +23157,7 @@ static void sofia_event_callback(nua_event_t event, int status, char const *phra
 						 * before the PROGRESS/RINGING queue below wakes the bridge. No-op unless
 						 * fork_early_media is on and this is the sole live non-WebRTC branch. */
 						sofia_fork_try_early_media(fork, pvt, m, m_owner, sip);
+						sofia_response_identity(pvt, m_owner, sip, status);	/* who rings */
 						if (status == 183) {
 							ast_queue_control(m_owner, AST_CONTROL_PROGRESS);
 						} else {
@@ -22848,6 +23706,7 @@ static void sofia_event_callback(nua_event_t event, int status, char const *phra
 					if (owner) ast_channel_unlock(owner);
 				}
 				if (owner) {
+					sofia_response_identity(pvt, owner, sip, 180);	/* who rings */
 					ast_queue_control(owner, AST_CONTROL_RINGING);
 					ast_setstate(owner, AST_STATE_RINGING);
 					ast_channel_unref(owner);
@@ -22865,6 +23724,7 @@ static void sofia_event_callback(nua_event_t event, int status, char const *phra
 					if (owner) ast_channel_unlock(owner);
 				}
 				if (owner) {
+					sofia_response_identity(pvt, owner, sip, 183);	/* who answers early */
 					ast_queue_control(owner, AST_CONTROL_PROGRESS);
 					ast_setstate(owner, AST_STATE_RINGING);
 					ast_channel_unref(owner);
@@ -22947,8 +23807,12 @@ static void sofia_event_callback(nua_event_t event, int status, char const *phra
 				 * fork path does the same in sofia_fork_pick_winner). SDP-only; no-op if the caller is
 				 * not a Sofia inbound leg or shares the codec already. */
 				sofia_set_caller_video_mask_from_answered(pvt);
+				sofia_response_identity(pvt, owner, sip, 200);	/* who answered, before the answer */
+				/* No ast_setstate(UP) here: the core sets UP when it reads this ANSWER (__ast_read), as for
+				 * chan_sip, which only queues it. Setting UP at once let app_dial take the call as answered at
+				 * the top of its loop, before reading the connected-line update queued just before, so the
+				 * caller's 200 OK went without the identity of who answered and it followed in a re-INVITE. */
 				ast_queue_control(owner, AST_CONTROL_ANSWER);
-				ast_setstate(owner, AST_STATE_UP);
 				/* Set active contact for the single-contact outbound path. Skip if already
 				 * set at request time (sofia_request_call now selects the single live contact
 				 * up front for per-contact WSS routing) — avoids a spurious "already set"
@@ -24160,6 +25024,174 @@ static char *sofia_cli_show_hashstats(struct ast_cli_entry *e, int cmd, struct a
 	return CLI_SUCCESS;
 }
 
+/* `sip show domains` (chan_sip's sip_show_domains): the local SIP domains CHECKSIPDOMAIN() answers for, from domain=
+ * lines (configured) and, with autodomain=yes, the listening addresses, externaddr and the host name (automatic). */
+static char *sofia_cli_show_domains(struct ast_cli_entry *e, int cmd, struct ast_cli_args *a)
+{
+	struct sofia_domain *d;
+	int n = 0;
+
+	switch (cmd) {
+	case CLI_INIT:
+		e->command = "sip show domains";
+		e->usage = "Usage: sip show domains\n"
+			   "       Lists the local SIP domains (domain= lines, and autodomain's addresses).\n";
+		return NULL;
+	case CLI_GENERATE:
+		return NULL;
+	}
+	if (a->argc != 3) {
+		return CLI_SHOWUSAGE;
+	}
+	AST_LIST_LOCK(&domain_list);
+	if (AST_LIST_EMPTY(&domain_list)) {
+		ast_cli(a->fd, "SIP Domain support not enabled.\n\n");
+	} else {
+		ast_cli(a->fd, "Our local SIP domains:\n");
+		ast_cli(a->fd, "%-40.40s %s\n", "Domain", "Mode");
+		AST_LIST_TRAVERSE(&domain_list, d, list) {
+			ast_cli(a->fd, "%-40.40s %s\n", d->domain, d->automatic ? "[Automatic]" : "[Configured]");
+			n++;
+		}
+		ast_cli(a->fd, "%d domain%s\n", n, ESS(n));
+	}
+	AST_LIST_UNLOCK(&domain_list);
+	return CLI_SUCCESS;
+}
+
+/* `sip show sched` (chan_sip's sip_show_sched): what waits in chan_sofia's scheduler (sofia_sched), counted by
+ * callback. The RTP instances of the calls share it for their RTCP reports: they and any callback not named here
+ * are the "<unknown>" line. */
+static char *sofia_cli_show_sched(struct ast_cli_entry *e, int cmd, struct ast_cli_args *a)
+{
+	struct ast_str *cbbuf;
+	struct ast_cb_names cbnames = {
+		5,
+		{ "sofia_session_refresh_cb", "sofia_reinvite_retry_cb", "sofia_defer_bye_cb", "sofia_rtp_timeout_sweep",
+		  "sofia_t38_abort" },
+		{ sofia_session_refresh_cb, sofia_reinvite_retry_cb, sofia_defer_bye_cb, sofia_rtp_timeout_sweep,
+		  sofia_t38_abort },
+	};
+
+	switch (cmd) {
+	case CLI_INIT:
+		e->command = "sip show sched";
+		e->usage = "Usage: sip show sched\n"
+			   "       Shows what waits in chan_sofia's scheduler, by callback.\n";
+		return NULL;
+	case CLI_GENERATE:
+		return NULL;
+	}
+	if (a->argc != 3) {
+		return CLI_SHOWUSAGE;
+	}
+	if (!sofia_sched) {
+		ast_cli(a->fd, "chan_sofia has no scheduler running.\n");
+		return CLI_SUCCESS;
+	}
+	sofia_push_sched_names(&cbnames);
+	if (!(cbbuf = ast_str_create(2048))) {
+		return CLI_FAILURE;
+	}
+	ast_sched_report(ast_sched_thread_get_context(sofia_sched), &cbbuf, &cbnames);
+	ast_cli(a->fd, "\n%s", ast_str_buffer(cbbuf));
+	ast_cli(a->fd, "   (<unknown>: the RTCP reports of the calls' RTP instances, which share this scheduler)\n\n");
+	ast_free(cbbuf);
+	return CLI_SUCCESS;
+}
+
+/* One dialog of `sip show objects`: its SIP Call-ID, reference count and channel. */
+struct sofia_objects_dialog {
+	char callid[80];
+	char owner[AST_CHANNEL_NAME];
+	int refs;
+};
+
+/* `sip show objects` (chan_sip's sip_show_objects): the objects chan_sofia holds, to look for leaks. Counts of every
+ * container, then each dialog with its reference count (ao2_ref(obj, 0)) and channel: a dialog left with no channel
+ * long after its call ended is one not released. */
+static char *sofia_cli_show_objects(struct ast_cli_entry *e, int cmd, struct ast_cli_args *a)
+{
+	struct ao2_iterator i;
+	struct sofia_peer *peer;
+	struct sofia_pvt *pvt;
+	struct sofia_objects_dialog *list = NULL;
+	int npeers = 0, nrealtime = 0, ncontacts = 0, ndialogs = 0, n = 0, k;
+
+	switch (cmd) {
+	case CLI_INIT:
+		e->command = "sip show objects";
+		e->usage = "Usage: sip show objects\n"
+			   "       Lists the objects chan_sofia holds (peers, registrations, dialogs, subscriptions...)\n"
+			   "       and each dialog with its reference count: a debugging aid.\n";
+		return NULL;
+	case CLI_GENERATE:
+		return NULL;
+	}
+	if (a->argc != 3) {
+		return CLI_SHOWUSAGE;
+	}
+	i = ao2_iterator_init(peers, 0);
+	while ((peer = ao2_iterator_next(&i))) {
+		npeers++;
+		ast_mutex_lock(&peer->lock);
+		nrealtime += peer->is_realtime ? 1 : 0;
+		ncontacts += peer->contacts ? ao2_container_count(peer->contacts) : 0;
+		ast_mutex_unlock(&peer->lock);
+		ao2_ref(peer, -1);
+	}
+	ao2_iterator_destroy(&i);
+	ast_cli(a->fd, "-= Peer objects: %d (%d realtime, %d static), %d registrations =-\n", npeers, nrealtime,
+		npeers - nrealtime, ncontacts);
+	ast_cli(a->fd, "-= Peers by address: %d =-\n", peers_by_ipport ? ao2_container_count(peers_by_ipport) : 0);
+	ast_cli(a->fd, "-= Inbound subscriptions: presence/dialog %d =-\n",
+		sofia_presence_container() ? ao2_container_count(sofia_presence_container()) : 0);
+	ast_cli(a->fd, "-= Outbound: MWI subscriptions %d, event subscriptions %d, publications %d =-\n",
+		sofia_mwisubs_container() ? ao2_container_count(sofia_mwisubs_container()) : 0,
+		sofia_eventsub_container() ? ao2_container_count(sofia_eventsub_container()) : 0,
+		sofia_publications_container() ? ao2_container_count(sofia_publications_container()) : 0);
+	ast_cli(a->fd, "-= Blacklisted addresses %d, nonces %d, flow-watched REGISTER handles %d =-\n",
+		sofia_blacklist_container() ? ao2_container_count(sofia_blacklist_container()) : 0,
+		sofia_nonce_cache ? ao2_container_count(sofia_nonce_cache) : 0,
+		sofia_regflow_handles ? ao2_container_count(sofia_regflow_handles) : 0);
+
+	ndialogs = ao2_container_count(dialogs);
+	if (ndialogs > 0 && !(list = ast_calloc(ndialogs, sizeof(*list)))) {
+		return CLI_FAILURE;
+	}
+	i = ao2_iterator_init(dialogs, 0);
+	while ((pvt = ao2_iterator_next(&i))) {
+		struct ast_channel *owner = NULL;
+
+		if (n < ndialogs) {
+			ast_mutex_lock(&pvt->lock);
+			ast_copy_string(list[n].callid, S_OR(pvt->dialog_callid, S_OR(pvt->callid, "")), sizeof(list[n].callid));
+			owner = pvt->owner;
+			if (owner) {
+				ast_channel_ref(owner);
+			}
+			ast_mutex_unlock(&pvt->lock);
+			if (owner) {
+				/* the channel lock is never taken under pvt->lock (channel first) */
+				ast_channel_lock(owner);
+				ast_copy_string(list[n].owner, owner->name, sizeof(list[n].owner));
+				ast_channel_unlock(owner);
+				ast_channel_unref(owner);
+			}
+			list[n].refs = ao2_ref(pvt, 0) - 1;	/* not counting the iterator's */
+			n++;
+		}
+		ao2_ref(pvt, -1);
+	}
+	ao2_iterator_destroy(&i);
+	ast_cli(a->fd, "-= Dialog objects: %d =-\n", n);
+	for (k = 0; k < n; k++) {
+		ast_cli(a->fd, "  %-60.60s refs=%-3d %s\n", list[k].callid, list[k].refs, S_OR(list[k].owner, "(no channel)"));
+	}
+	ast_free(list);
+	return CLI_SUCCESS;
+}
+
 static struct ast_cli_entry cli_sofia[] = {
 	AST_CLI_DEFINE(sofia_cli_show_peers, "List Sofia-SIP peers"),
 	AST_CLI_DEFINE(sofia_cli_show_hashstats, "Show ao2 hash-table usage and collisions"),
@@ -24185,6 +25217,14 @@ static struct ast_cli_entry cli_sofia[] = {
 	AST_CLI_DEFINE(sofia_cli_blacklist_search, "Search an IP in local SIP blacklist"),
 	AST_CLI_DEFINE(sofia_cli_blacklist_delete, "Delete an IP from local SIP blacklist"),
 	AST_CLI_DEFINE(sofia_cli_blacklist_clear, "Clear local SIP blacklist"),
+	AST_CLI_DEFINE(sofia_cli_show_domains, "List our local SIP domains"),
+	AST_CLI_DEFINE(sofia_cli_show_sched, "Show what waits in chan_sofia's scheduler"),
+	AST_CLI_DEFINE(sofia_cli_show_objects, "List the objects chan_sofia holds (debugging)"),
+	AST_CLI_DEFINE(sofia_cli_show_users, "List the accounts that may place calls (type=user/friend)"),
+	AST_CLI_DEFINE(sofia_cli_show_user, "Show an account that may place calls"),
+	AST_CLI_DEFINE(sofia_cli_show_tcp, "List the registrations held over TCP, TLS, WS or WSS"),
+	AST_CLI_DEFINE(sofia_cli_show_mwi, "List outbound MWI subscriptions (mwi_subscribe)"),
+	AST_CLI_DEFINE(sofia_cli_show_subscriptions, "List inbound subscriptions (BLF/presence, MWI)"),
 };
 
 /* A register => field without its surrounding double quotes (chan_sip ast_strip_quoted); "" when absent. */
@@ -24909,7 +25949,7 @@ static void sofia_parse_general_config(struct ast_config *cfg)
 			sofia_cfg.srvlookup = ast_true(v->value);
 		} else if (!strcasecmp(v->name, "domain")) {
 			/* Append a local SIP domain for CHECKSIPDOMAIN (multi-line, dedup'd). */
-			sofia_domain_list_add(v->value);
+			sofia_domain_list_add(v->value, 0);
 		} else if (!strcasecmp(v->name, "outboundproxy")) {
 			/* Default outbound proxy for INVITE + REGISTER (per-peer overrides). Accepts bare host /
 			 * host:port / sip:URI; normalized by sofia_format_outboundproxy at use. */
@@ -24954,6 +25994,9 @@ static void sofia_parse_general_config(struct ast_config *cfg)
 			/* yes (default) = chan_sip parity: force matched-peer callerid on inbound when no trusted
 			 * RPID/PAI; no = keep the inbound From user as caller-ID. */
 			sofia_cfg.apply_peer_callerid = ast_true(v->value);
+		} else if (!strcasecmp(v->name, "storesipcause")) {
+			/* chan_sip's storesipcause: keep each response in MASTER_CHANNEL(HASH(SIP_CAUSE,<channel>)) */
+			sofia_cfg.storesipcause = ast_true(v->value);
 		} else if (!strcasecmp(v->name, "notifyhold")) {
 			/* Gates the peer->onHold counter update. */
 			sofia_cfg.notifyhold = ast_true(v->value);
@@ -26333,6 +27376,8 @@ static int sofia_apply_config(struct ast_config *cfg)
 	sofia_cfg.shrinkcallerid = 1;
 	/* default 1 = chan_sip parity: force matched-peer callerid on inbound when no trusted RPID/PAI. */
 	sofia_cfg.apply_peer_callerid = 1;
+	/* storesipcause: off, as chan_sip (DEFAULT_STORE_SIP_CAUSE) */
+	sofia_cfg.storesipcause = 0;
 	/* gates the peer->onHold counter update; AMI Hold emission is unconditional. */
 	sofia_cfg.notifyhold = 0;
 	sofia_cfg.use_q850_reason = 0;	/* RFC 3326 Q.850 Reason on BYE/CANCEL + INVITE rejects; opt-in (chan_sip parity) */
@@ -26491,21 +27536,21 @@ static int sofia_apply_config(struct ast_config *cfg)
 		char temp[MAXHOSTNAMELEN];
 		if (!sofia_bind_is_dual(sofia_cfg.bindaddr)
 		    && strcmp(sofia_cfg.bindaddr, "0.0.0.0") != 0) {
-			sofia_domain_list_add(sofia_cfg.bindaddr);
+			sofia_domain_list_add(sofia_cfg.bindaddr, 1);
 		}
 		if (!sofia_bind_is_dual(sofia_cfg.tlsbindaddr)
 		    && strcmp(sofia_cfg.tlsbindaddr, "0.0.0.0") != 0) {
-			sofia_domain_list_add(sofia_cfg.tlsbindaddr);
+			sofia_domain_list_add(sofia_cfg.tlsbindaddr, 1);
 		}
 		if (!sofia_bind_is_dual(sofia_cfg.wsbindaddr)
 		    && strcmp(sofia_cfg.wsbindaddr, "0.0.0.0") != 0) {
-			sofia_domain_list_add(sofia_cfg.wsbindaddr);
+			sofia_domain_list_add(sofia_cfg.wsbindaddr, 1);
 		}
 		if (!ast_strlen_zero(sofia_cfg.externaddr)) {
-			sofia_domain_list_add(sofia_cfg.externaddr);
+			sofia_domain_list_add(sofia_cfg.externaddr, 1);
 		}
 		if (!gethostname(temp, sizeof(temp))) {
-			sofia_domain_list_add(temp);
+			sofia_domain_list_add(temp, 1);
 		}
 	}
 

@@ -26,6 +26,7 @@
 #include "gabpbx/acl.h"
 #include "gabpbx/manager.h"
 #include "gabpbx/module.h"
+#include "gabpbx/cdr.h"		/* ast_cdr_flags2str: sip show user */
 
 #include <sofia-sip/nua.h>
 #include <sofia-sip/sip.h>
@@ -955,6 +956,7 @@ char *sofia_cli_show_settings(struct ast_cli_entry *e, int cmd, struct ast_cli_a
 		sofia_auth_replay_count());
 	/* apply_peer_callerid: yes = force matched-peer callerid on inbound (chan_sip parity); no = keep From. */
 	ast_cli(a->fd, "  Apply peer callerid:    %s\n", AST_CLI_YESNO(sofia_cfg.apply_peer_callerid));
+	ast_cli(a->fd, "  Store SIP_CAUSE:        %s\n", AST_CLI_YESNO(sofia_cfg.storesipcause));
 	/* [general] callerid: fallback From identity when nothing else resolves (chan_sip default_callerid). */
 	ast_cli(a->fd, "  Default callerid:       %s\n", S_OR(sofia_cfg.default_callerid, "gabpbx"));
 
@@ -1593,3 +1595,284 @@ char *sofia_cli_unregister(struct ast_cli_entry *e, int cmd, struct ast_cli_args
 	return CLI_SUCCESS;
 }
 
+
+/* `sip show users [like <pattern>]` (chan_sip's sip_show_users): the accounts that may place calls here, type=user or
+ * type=friend (an incoming call is taken only from those: sofia_process_invite tests SOFIA_TYPE_USER), with the
+ * context their calls start in, their account code, and whether an ACL (permit/deny) limits where they call from.
+ * chan_sip printed the secret itself in this list; here it is never printed, only whether one is set. */
+char *sofia_cli_show_users(struct ast_cli_entry *e, int cmd, struct ast_cli_args *a)
+{
+#define USERS_FORMAT "%-25.25s  %-9.9s  %-15.15s  %-20.20s  %-3.3s  %s\n"
+	regex_t regexbuf;
+	int havepattern = 0, n = 0;
+	struct sofia_peer *peer;
+	struct ao2_iterator i;
+
+	switch (cmd) {
+	case CLI_INIT:
+		e->command = "sip show users";
+		e->usage = "Usage: sip show users [like <pattern>]\n"
+			   "       Lists the accounts that may place calls here (type=user or type=friend).\n"
+			   "       The optional regular expression filters the names.\n";
+		return NULL;
+	case CLI_GENERATE:
+		return NULL;
+	}
+	if (a->argc == 5) {
+		if (strcasecmp(a->argv[3], "like") || regcomp(&regexbuf, a->argv[4], REG_EXTENDED | REG_NOSUB)) {
+			return CLI_SHOWUSAGE;
+		}
+		havepattern = 1;
+	} else if (a->argc != 3) {
+		return CLI_SHOWUSAGE;
+	}
+	ast_cli(a->fd, USERS_FORMAT, "Username", "Secret", "Accountcode", "Def.Context", "ACL", "Type");
+	i = ao2_iterator_init(peers, 0);
+	while ((peer = ao2_iterator_next(&i))) {
+		char name[80], acct[80], ctx[80];
+		int secret, acl, type;
+
+		ast_mutex_lock(&peer->lock);
+		type = peer->type;
+		ast_copy_string(name, peer->name, sizeof(name));
+		ast_copy_string(acct, S_OR(peer->accountcode, ""), sizeof(acct));
+		ast_copy_string(ctx, S_OR(peer->context, ""), sizeof(ctx));
+		secret = !ast_strlen_zero(peer->secret) || !ast_strlen_zero(peer->md5secret);
+		acl = peer->ha != NULL;
+		ast_mutex_unlock(&peer->lock);
+		if ((type & SOFIA_TYPE_USER) && (!havepattern || !regexec(&regexbuf, name, 0, NULL, 0))) {
+			ast_cli(a->fd, USERS_FORMAT, name, secret ? "<set>" : "<not set>", acct, ctx, AST_CLI_YESNO(acl),
+				type == SOFIA_TYPE_FRIEND ? "friend" : "user");
+			n++;
+		}
+		ao2_ref(peer, -1);
+	}
+	ao2_iterator_destroy(&i);
+	if (havepattern) {
+		regfree(&regexbuf);
+	}
+	ast_cli(a->fd, "%d user%s\n", n, ESS(n));
+	return CLI_SUCCESS;
+#undef USERS_FORMAT
+}
+
+/* `sip show user <name>` (chan_sip's sip_show_user): what an account that may place calls brings to them: context,
+ * language, account code, AMA flags, presentation, call limit, groups, callerid, ACL, session timers, codec order
+ * and the variables it sets. The secrets are never printed, only whether they are set. sip show peer shows the rest
+ * (address, registrations, qualify, media). */
+char *sofia_cli_show_user(struct ast_cli_entry *e, int cmd, struct ast_cli_args *a)
+{
+	struct sofia_peer *peer;
+	struct ast_str *buf;
+	struct ast_variable *v;
+	char cgroup[256], pgroup[256], codecs[256];
+
+	switch (cmd) {
+	case CLI_INIT:
+		e->command = "sip show user";
+		e->usage = "Usage: sip show user <name>\n"
+			   "       Shows an account that may place calls here (type=user or type=friend).\n";
+		return NULL;
+	case CLI_GENERATE:
+		return a->pos == 3 ? complete_sofia_peer(a->word, a->n, 0) : NULL;
+	}
+	if (a->argc != 4) {
+		return CLI_SHOWUSAGE;
+	}
+	if (!(peer = sofia_find_peer(a->argv[3]))) {
+		ast_cli(a->fd, "User %s not found.\n", a->argv[3]);
+		return CLI_SUCCESS;
+	}
+	if (!(buf = ast_str_create(2048))) {
+		ao2_ref(peer, -1);
+		return CLI_FAILURE;
+	}
+	ast_mutex_lock(&peer->lock);
+	if (!(peer->type & SOFIA_TYPE_USER)) {
+		ast_str_append(&buf, 0, "%s is type=peer: it places no calls here (sip show peer %s).\n", peer->name, peer->name);
+	} else {
+		ast_print_group(cgroup, sizeof(cgroup), peer->callgroup);
+		ast_print_group(pgroup, sizeof(pgroup), peer->pickupgroup);
+		ast_codec_pref_string(&peer->prefs, codecs, sizeof(codecs));
+		ast_str_append(&buf, 0, "\n  * Name       : %s\n", peer->name);
+		ast_str_append(&buf, 0, "  Type         : %s\n", peer->type == SOFIA_TYPE_FRIEND ? "friend" : "user");
+		ast_str_append(&buf, 0, "  Secret       : %s\n", ast_strlen_zero(peer->secret) ? "<Not set>" : "<Set>");
+		ast_str_append(&buf, 0, "  MD5Secret    : %s\n", ast_strlen_zero(peer->md5secret) ? "<Not set>" : "<Set>");
+		ast_str_append(&buf, 0, "  Context      : %s\n", S_OR(peer->context, ""));
+		ast_str_append(&buf, 0, "  Language     : %s\n", S_OR(peer->language, ""));
+		ast_str_append(&buf, 0, "  Accountcode  : %s\n", S_OR(peer->accountcode, ""));
+		ast_str_append(&buf, 0, "  AMA flags    : %s\n", ast_cdr_flags2str(peer->amaflags));
+		ast_str_append(&buf, 0, "  CallingPres  : %s\n", ast_describe_caller_presentation(peer->callingpres));
+		ast_str_append(&buf, 0, "  Call limit   : %d\n", peer->call_limit);
+		ast_str_append(&buf, 0, "  Callgroup    : %s\n", cgroup);
+		ast_str_append(&buf, 0, "  Pickupgroup  : %s\n", pgroup);
+		ast_str_append(&buf, 0, "  Callerid     : %s\n", S_OR(peer->callerid, ""));
+		ast_str_append(&buf, 0, "  ACL          : %s\n", AST_CLI_YESNO(peer->ha != NULL));
+		ast_str_append(&buf, 0, "  Sess-Timers  : %s\n",
+			(peer->session_timers == SESSION_TIMERS_ORIGINATE) ? "originate" :
+			(peer->session_timers == SESSION_TIMERS_REFUSE)    ? "refuse"    :
+			(peer->session_timers == SESSION_TIMERS_ACCEPT)    ? "accept"    : "off");
+		ast_str_append(&buf, 0, "  Sess-Refresh : %s\n",
+			(peer->session_refresher == SESSION_REFRESHER_UAC) ? "uac" :
+			(peer->session_refresher == SESSION_REFRESHER_UAS) ? "uas" : "auto");
+		ast_str_append(&buf, 0, "  Sess-Expires : %d secs\n", peer->session_expires);
+		ast_str_append(&buf, 0, "  Sess-Min-SE  : %d secs\n", peer->session_minse);
+		ast_str_append(&buf, 0, "  Codec Order  : %s\n", codecs);
+		if (peer->chanvars) {
+			ast_str_append(&buf, 0, "  Variables    :\n");
+			for (v = peer->chanvars; v; v = v->next) {
+				ast_str_append(&buf, 0, "                 %s = %s\n", v->name, v->value);
+			}
+		}
+		ast_str_append(&buf, 0, "\n");
+	}
+	ast_mutex_unlock(&peer->lock);
+	ast_cli(a->fd, "%s", ast_str_buffer(buf));
+	ast_free(buf);
+	ao2_ref(peer, -1);
+	return CLI_SUCCESS;
+}
+
+/* `sip show tcp` (chan_sip's sip_show_tcp listed every TCP/TLS connection). sofia-sip keeps its open connections in a
+ * tree its public API cannot walk whole (tport_secondary gives the root, tport_next only its successors), so this lists
+ * what chan_sofia knows: the registrations held over a connection-oriented transport (TCP, TLS, WS, WSS), each with the
+ * address it connects from, its transport, the account, the seconds left and whether its flow is watched (RFC 5626:
+ * the binding goes as soon as the connection closes). A connection that carries no registration (a TLS trunk, a call
+ * from a device that does not register) is not listed. */
+char *sofia_cli_show_tcp(struct ast_cli_entry *e, int cmd, struct ast_cli_args *a)
+{
+#define TCP_FORMAT "%-47.47s %-9.9s %-25.25s %-8.8s %s\n"
+	struct sofia_peer *peer;
+	struct ao2_iterator i;
+	struct ast_str *out;
+	time_t now = time(NULL);
+	int n = 0;
+
+	switch (cmd) {
+	case CLI_INIT:
+		e->command = "sip show tcp";
+		e->usage = "Usage: sip show tcp\n"
+			   "       Lists the registrations held over TCP, TLS, WS or WSS: the address each device\n"
+			   "       connects from, the transport, the account and the seconds left.\n";
+		return NULL;
+	case CLI_GENERATE:
+		return NULL;
+	}
+	if (a->argc != 3) {
+		return CLI_SHOWUSAGE;
+	}
+	if (!(out = ast_str_create(4096))) {
+		return CLI_FAILURE;
+	}
+	ast_str_append(&out, 0, TCP_FORMAT, "Address", "Transport", "Account", "Expires", "Flow");
+	i = ao2_iterator_init(peers, 0);
+	while ((peer = ao2_iterator_next(&i))) {
+		ast_mutex_lock(&peer->lock);
+		if (peer->contacts) {
+			struct ao2_iterator ci = ao2_iterator_init(peer->contacts, 0);
+			struct sofia_contact *c;
+
+			while ((c = ao2_iterator_next(&ci))) {
+				ao2_lock(c);
+				if (!strcasecmp(c->transport, "tcp") || !strcasecmp(c->transport, "tls")
+				    || !strcasecmp(c->transport, "ws") || !strcasecmp(c->transport, "wss")) {
+					char left[16];
+
+					snprintf(left, sizeof(left), "%ld", c->expires > now ? (long) (c->expires - now) : 0L);
+					ast_str_append(&out, 0, TCP_FORMAT,
+						ast_sockaddr_isnull(&c->src_addr) ? "(unknown)" : ast_sockaddr_stringify(&c->src_addr),
+						c->transport, peer->name, left, c->reg_nh ? "watched" : "");
+					n++;
+				}
+				ao2_unlock(c);
+				ao2_ref(c, -1);
+			}
+			ao2_iterator_destroy(&ci);
+		}
+		ast_mutex_unlock(&peer->lock);
+		ao2_ref(peer, -1);
+	}
+	ao2_iterator_destroy(&i);
+	ast_str_append(&out, 0, "%d registration%s over a connection\n", n, ESS(n));
+	ast_cli(a->fd, "%s", ast_str_buffer(out));
+	ast_free(out);
+	return CLI_SUCCESS;
+#undef TCP_FORMAT
+}
+
+/* `sip show subscriptions` (chan_sip's sip show subscriptions): the subscriptions devices hold here. BLF/presence
+ * (presence_subs: the watcher, its address, the dialog's Call-ID, the extension watched, the last state sent, the
+ * event and body, the seconds left) and MWI (an account's live SUBSCRIBE to its mailboxes). The watcher's fields are
+ * written on sofia_thread; this reads them under the object lock. */
+char *sofia_cli_show_subscriptions(struct ast_cli_entry *e, int cmd, struct ast_cli_args *a)
+{
+#define SUBS_FORMAT "%-20.20s  %-22.22s  %-32.32s  %-20.20s  %-11.11s  %-17.17s  %s\n"
+	struct ao2_iterator i;
+	struct sofia_presence_sub *sub;
+	struct sofia_peer *peer;
+	struct ast_str *out;
+	time_t now = time(NULL);
+	int n = 0;
+	static const char *const formats[] = { "dialog-info", "pidf", "xpidf", "cpim-pidf" };
+
+	switch (cmd) {
+	case CLI_INIT:
+		e->command = "sip show subscriptions";
+		e->usage = "Usage: sip show subscriptions\n"
+			   "       Lists the subscriptions devices hold here: BLF/presence and MWI.\n";
+		return NULL;
+	case CLI_GENERATE:
+		return NULL;
+	}
+	if (a->argc != 3) {
+		return CLI_SHOWUSAGE;
+	}
+	if (!(out = ast_str_create(4096))) {
+		return CLI_FAILURE;
+	}
+	ast_str_append(&out, 0, SUBS_FORMAT, "Peer", "Address", "Call ID", "Extension", "Last state", "Type", "Expiry");
+	if (presence_subs) {
+		i = ao2_iterator_init(presence_subs, 0);
+		while ((sub = ao2_iterator_next(&i))) {
+			char ext[AST_MAX_EXTENSION + AST_MAX_CONTEXT + 2], type[40], left[16];
+
+			ao2_lock(sub);
+			if (!sub->terminated) {
+				snprintf(ext, sizeof(ext), "%s@%s", sub->exten, sub->context);
+				snprintf(type, sizeof(type), "%s/%s", sub->event,
+					(unsigned int) sub->format < ARRAY_LEN(formats) ? formats[sub->format] : "?");
+				snprintf(left, sizeof(left), "%ld", sub->expires_at > now ? (long) (sub->expires_at - now) : 0L);
+				ast_str_append(&out, 0, SUBS_FORMAT, sub->peername, sub->watcher_addr, sub->callid, ext,
+					ast_extension_state2str(sub->laststate), type, left);
+				n++;
+			}
+			ao2_unlock(sub);
+			ao2_ref(sub, -1);
+		}
+		ao2_iterator_destroy(&i);
+	}
+	i = ao2_iterator_init(peers, 0);
+	while ((peer = ao2_iterator_next(&i))) {
+		ast_mutex_lock(&peer->lock);
+		if (peer->mwi_subscription_handle && peer->mwi_subscription_expires > now) {
+			struct sofia_mailbox *mb;
+			char boxes[80] = "", left[16];
+
+			AST_LIST_TRAVERSE(&peer->mailboxes, mb, list) {
+				snprintf(boxes + strlen(boxes), sizeof(boxes) - strlen(boxes), "%s%s@%s",
+					boxes[0] ? "," : "", mb->mailbox, mb->context);
+			}
+			snprintf(left, sizeof(left), "%ld", (long) (peer->mwi_subscription_expires - now));
+			ast_str_append(&out, 0, SUBS_FORMAT, peer->name, "", "", boxes, "", "mwi", left);
+			n++;
+		}
+		ast_mutex_unlock(&peer->lock);
+		ao2_ref(peer, -1);
+	}
+	ao2_iterator_destroy(&i);
+	ast_str_append(&out, 0, "%d active SIP subscription%s\n", n, ESS(n));
+	ast_cli(a->fd, "%s", ast_str_buffer(out));
+	ast_free(out);
+	return CLI_SUCCESS;
+#undef SUBS_FORMAT
+}

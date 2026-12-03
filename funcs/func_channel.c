@@ -157,19 +157,19 @@ GABPBX_FILE_VERSION(__FILE__, "$Revision: 368092 $")
 						<emphasis>if CHANNEL_TRACE is defined</emphasis>.</para>
 					</enum>
 				</enumlist>
-				<para><emphasis>chan_sip</emphasis> provides the following additional options:</para>
+				<para>The SIP channel (<emphasis>chan_sofia</emphasis>, and <emphasis>chan_sip</emphasis>) provides the following additional options:</para>
 				<enumlist>
 					<enum name="peerip">
-						<para>R/O Get the IP address of the peer.</para>
+						<para>R/O Get the IP address of the peer: on an inbound call the address its INVITE came from, on an outbound one the address the call was sent to.</para>
 					</enum>
 					<enum name="recvip">
 						<para>R/O Get the source IP address of the peer.</para>
 					</enum>
 					<enum name="from">
-						<para>R/O Get the URI from the From: header.</para>
+						<para>R/O Get the URI from the From: header of an inbound call.</para>
 					</enum>
 					<enum name="uri">
-						<para>R/O Get the URI from the Contact: header.</para>
+						<para>R/O Get the URI from the Contact: header, without its parameters (on an outbound call, the URI the call was sent to).</para>
 					</enum>
 					<enum name="useragent">
 						<para>R/O Get the useragent.</para>
@@ -178,48 +178,65 @@ GABPBX_FILE_VERSION(__FILE__, "$Revision: 368092 $")
 						<para>R/O Get the name of the peer.</para>
 					</enum>
 					<enum name="t38passthrough">
-						<para>R/O <literal>1</literal> if T38 is offered or enabled in this channel,
-						otherwise <literal>0</literal></para>
+						<para>R/O <literal>1</literal> if T38 is offered or enabled in this channel,</para>
+						<para>otherwise <literal>0</literal></para>
 					</enum>
 					<enum name="rtpqos">
-						<para>R/O Get QOS information about the RTP stream</para>
+						<para>R/O Get QOS information about the RTP stream (from RTCP)</para>
 						<para>    This option takes two additional arguments:</para>
 						<para>    Argument 1:</para>
-						<para>     <literal>audio</literal>             Get data about the audio stream</para>
+						<para>     <literal>audio</literal>             Get data about the audio stream (the default)</para>
 						<para>     <literal>video</literal>             Get data about the video stream</para>
 						<para>     <literal>text</literal>              Get data about the text stream</para>
 						<para>    Argument 2:</para>
-						<para>     <literal>local_ssrc</literal>        Local SSRC (stream ID)</para>
-						<para>     <literal>local_lostpackets</literal> Local lost packets</para>
-						<para>     <literal>local_jitter</literal>      Local calculated jitter</para>
-						<para>     <literal>local_maxjitter</literal>   Local calculated jitter (maximum)</para>
-						<para>     <literal>local_minjitter</literal>   Local calculated jitter (minimum)</para>
-						<para>     <literal>local_normdevjitter</literal>Local calculated jitter (normal deviation)</para>
-						<para>     <literal>local_stdevjitter</literal> Local calculated jitter (standard deviation)</para>
-						<para>     <literal>local_count</literal>       Number of received packets</para>
-						<para>     <literal>remote_ssrc</literal>       Remote SSRC (stream ID)</para>
-						<para>     <literal>remote_lostpackets</literal>Remote lost packets</para>
-						<para>     <literal>remote_jitter</literal>     Remote reported jitter</para>
-						<para>     <literal>remote_maxjitter</literal>  Remote calculated jitter (maximum)</para>
-						<para>     <literal>remote_minjitter</literal>  Remote calculated jitter (minimum)</para>
-						<para>     <literal>remote_normdevjitter</literal>Remote calculated jitter (normal deviation)</para>
-						<para>     <literal>remote_stdevjitter</literal>Remote calculated jitter (standard deviation)</para>
-						<para>     <literal>remote_count</literal>      Number of transmitted packets</para>
-						<para>     <literal>rtt</literal>               Round trip time</para>
-						<para>     <literal>maxrtt</literal>            Round trip time (maximum)</para>
-						<para>     <literal>minrtt</literal>            Round trip time (minimum)</para>
-						<para>     <literal>normdevrtt</literal>        Round trip time (normal deviation)</para>
-						<para>     <literal>stdevrtt</literal>          Round trip time (standard deviation)</para>
-						<para>     <literal>all</literal>               All statistics (in a form suited to logging,
-						but not for parsing)</para>
+						<para>     <literal>txcount</literal> Number of packets sent</para>
+						<para>     <literal>rxcount</literal> Number of packets received</para>
+						<para>     <literal>txjitter</literal> Jitter reported by the other end</para>
+						<para>     <literal>rxjitter</literal> Jitter of what we receive</para>
+						<para>     <literal>remote_maxjitter</literal> Reported jitter (maximum)</para>
+						<para>     <literal>remote_minjitter</literal> Reported jitter (minimum)</para>
+						<para>     <literal>remote_normdevjitter</literal> Reported jitter (normal deviation)</para>
+						<para>     <literal>remote_stdevjitter</literal> Reported jitter (standard deviation)</para>
+						<para>     <literal>local_maxjitter</literal> Our jitter (maximum)</para>
+						<para>     <literal>local_minjitter</literal> Our jitter (minimum)</para>
+						<para>     <literal>local_normdevjitter</literal> Our jitter (normal deviation)</para>
+						<para>     <literal>local_stdevjitter</literal> Our jitter (standard deviation)</para>
+						<para>     <literal>txploss</literal> Packets lost, as reported by the other end</para>
+						<para>     <literal>rxploss</literal> Packets we lost</para>
+						<para>     <literal>remote_maxrxploss</literal> Reported loss (maximum)</para>
+						<para>     <literal>remote_minrxploss</literal> Reported loss (minimum)</para>
+						<para>     <literal>remote_normdevrxploss</literal> Reported loss (normal deviation)</para>
+						<para>     <literal>remote_stdevrxploss</literal> Reported loss (standard deviation)</para>
+						<para>     <literal>local_maxrxploss</literal> Our loss (maximum)</para>
+						<para>     <literal>local_minrxploss</literal> Our loss (minimum)</para>
+						<para>     <literal>local_normdevrxploss</literal> Our loss (normal deviation)</para>
+						<para>     <literal>local_stdevrxploss</literal> Our loss (standard deviation)</para>
+						<para>     <literal>rtt</literal> Round trip time</para>
+						<para>     <literal>maxrtt</literal> Round trip time (maximum)</para>
+						<para>     <literal>minrtt</literal> Round trip time (minimum)</para>
+						<para>     <literal>normdevrtt</literal> Round trip time (normal deviation)</para>
+						<para>     <literal>stdevrtt</literal> Round trip time (standard deviation)</para>
+						<para>     <literal>local_ssrc</literal> Local SSRC (stream ID)</para>
+						<para>     <literal>remote_ssrc</literal> Remote SSRC (stream ID)</para>
+						<para>     <literal>all</literal>               All statistics (in a form suited to logging,</para>
+						<para>but not for parsing; also with no argument 2)</para>
 					</enum>
 					<enum name="rtpdest">
 						<para>R/O Get remote RTP destination information.</para>
 						<para>   This option takes one additional argument:</para>
 						<para>    Argument 1:</para>
-						<para>     <literal>audio</literal>             Get audio destination</para>
+						<para>     <literal>audio</literal>             Get audio destination (the default)</para>
 						<para>     <literal>video</literal>             Get video destination</para>
 						<para>     <literal>text</literal>              Get text destination</para>
+					</enum>
+					<enum name="rtpsource">
+						<para>R/O Get our RTP source address and port, with the same argument as <literal>rtpdest</literal>.</para>
+					</enum>
+					<enum name="secure_signaling">
+						<para>R/O <literal>1</literal> when the signaling of the call is encrypted (TLS, or a secure WebSocket), else empty.</para>
+					</enum>
+					<enum name="secure_media">
+						<para>R/O <literal>1</literal> when the audio of the call is encrypted (SRTP), else empty.</para>
 					</enum>
 				</enumlist>
 				<para><emphasis>chan_iax2</emphasis> provides the following additional options:</para>

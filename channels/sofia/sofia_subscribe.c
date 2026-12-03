@@ -53,6 +53,8 @@
 
 #include "include/chan_sofia_internal.h"
 #include "include/sofia_subscribe.h"
+#include "gabpbx/cli.h"		/* sip show mwi */
+#include "include/sofia_cli.h"
 
 #define SOFIA_MWISUB_MAX_AUTH 3
 
@@ -852,4 +854,50 @@ void sofia_subscribe_destroy(void)
 		ao2_ref(mwisubs, -1);
 		mwisubs = NULL;
 	}
+}
+
+/* `sip show mwi` (chan_sip's sip_show_mwi listed its mwi => lines): the outbound MWI subscriptions, one per account with
+ * mwi_subscribe= — the server's voicemail we SUBSCRIBE to (target), the account, the local mailbox its NOTIFYs feed,
+ * and whether the subscription is established (a 2xx came; the stack refreshes it since). The fields are written on
+ * sofia_thread; this reads them under the object lock. */
+char *sofia_cli_show_mwi(struct ast_cli_entry *e, int cmd, struct ast_cli_args *a)
+{
+#define MWI_FORMAT "%-40.40s  %-20.20s  %-25.25s  %s\n"
+	struct ao2_iterator i;
+	struct sofia_mwisub *sub;
+	int n = 0;
+
+	switch (cmd) {
+	case CLI_INIT:
+		e->command = "sip show mwi";
+		e->usage = "Usage: sip show mwi\n"
+			   "       Lists the outbound MWI subscriptions (mwi_subscribe=) and their state.\n";
+		return NULL;
+	case CLI_GENERATE:
+		return NULL;
+	}
+	if (a->argc != 3) {
+		return CLI_SHOWUSAGE;
+	}
+	ast_cli(a->fd, MWI_FORMAT, "Target", "Account", "Mailbox", "Subscribed");
+	if (mwisubs) {
+		i = ao2_iterator_init(mwisubs, 0);
+		while ((sub = ao2_iterator_next(&i))) {
+			char target[256], account[80], mailbox[170], state[40];
+
+			ao2_lock(sub);
+			ast_copy_string(target, sub->target, sizeof(target));
+			ast_copy_string(account, sub->peername, sizeof(account));
+			snprintf(mailbox, sizeof(mailbox), "%s@%s", sub->mailbox, sub->context);
+			ast_copy_string(state, sub->established ? "Yes" : (sub->in_flight ? "No (sending)" : "No"), sizeof(state));
+			ao2_unlock(sub);
+			ast_cli(a->fd, MWI_FORMAT, target, account, mailbox, state);
+			n++;
+			ao2_ref(sub, -1);
+		}
+		ao2_iterator_destroy(&i);
+	}
+	ast_cli(a->fd, "%d MWI subscription%s\n", n, ESS(n));
+	return CLI_SUCCESS;
+#undef MWI_FORMAT
 }

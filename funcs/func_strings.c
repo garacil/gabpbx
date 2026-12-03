@@ -1046,12 +1046,19 @@ static int hash_write(struct ast_channel *chan, const char *cmd, char *var, cons
 		AST_APP_ARG(hashkey);
 	);
 
-	if (!strchr(var, ',')) {
+	/* The two-argument form is told by the separator AST_STANDARD_APP_ARGS splits on below: '|' in this tree
+	 * (include/gabpbx/app.h), as hash_read already does. This tested ',' (upstream's separator), so
+	 * HASH(name|key)=value took the one-argument path and set nothing, and HASH(name,key)=value set
+	 * "~HASH~name,key~(null)~" (a NULL hashkey printed). */
+	if (!strchr(var, '|')) {
 		/* Single argument version */
 		return array(chan, "HASH", var, value);
 	}
 
 	AST_STANDARD_APP_ARGS(arg, var);
+	if (arg.argc < 2 || !arg.hashkey) {
+		return -1;
+	}
 	if (arg.hashname[0] == '_') {
 		if (arg.hashname[1] == '_') {
 			snprintf(varname, sizeof(varname), "__" HASH_FORMAT, arg.hashname + 2, arg.hashkey);

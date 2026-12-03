@@ -2798,6 +2798,17 @@ tos_video = af41
 ;apply_peer_callerid = yes
 
 ;
+; --- storesipcause (chan_sip parity) ---
+; yes: every SIP response that a call's dialog gets from the far end (any method, 1xx included)
+; is kept in the variable MASTER_CHANNEL(HASH(SIP_CAUSE|<channel name>)) as "SIP <code> <phrase>",
+; e.g. "SIP 486 Busy Here". After a Dial, ${HASH(SIP_CAUSE|<the dialed channel>)} on the calling
+; channel says what the called side answered. A response the stack made itself (timeout,
+; transport error) is not kept. In this tree the arguments of HASH() are separated with '|'.
+; Default no: it writes a variable for every response.
+;
+;storesipcause = no
+
+;
 ; --- callerid ([general] default caller-ID identity, chan_sip default_callerid parity) ---
 ; The fallback caller-ID presented in the outbound From when NOTHING else resolves an
 ; identity — i.e. no channel/connected-line caller-ID (dialplan or apply_peer_callerid),
