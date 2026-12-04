@@ -1,3 +1,24 @@
+## 1.9.38 — chan_sofia can carry the call's uniqueid in a header of the outgoing INVITE
+
+`chan_sofia.so` changes; `gabpbx` only in its version number. Sofia-SIP stays at `v2.1.1`.
+
+### Added
+
+- **`senduniqueid`** (`[general]`, default `no`): every INVITE that starts an outgoing call carries the uniqueid of
+  the call in a header of its own, so the next hop (a proxy that rates the call, another PBX) can store it and join
+  its records to the ones of this PBX. The uniqueid is the one of the channel that placed the call, the one running
+  `Dial()`: the uniqueid its CDR and its recording carry. A call no channel placed (an originated call) carries the
+  outgoing channel's own uniqueid. Every branch of a call to an account with several phones carries it; a re-INVITE
+  does not. When the dialplan already added a header of that name with `SIPAddHeader()`, that one is sent and no
+  other.
+- **`uniqueidheader`** (`[general]`, default `Uniqueid`): the name of that header. A name that is not a header name
+  (RFC 3261 §25.1, 63 characters at most) or that names a header SIP defines (`From`, `Contact`, `Max-Forwards`, their
+  compact forms) is refused at load with a warning, and `Uniqueid` is used.
+
+### Upgrading
+
+Replace `chan_sofia.so` and `gabpbx` and restart. Nothing changes unless `senduniqueid=yes` is set.
+
 ## 1.9.37 — chan_sofia answers every SIP dialplan function of chan_sip; the caller is told who answered
 
 `gabpbx`, `chan_sofia.so` and `func_strings.so` change. Sofia-SIP stays at `v2.1.1`.
