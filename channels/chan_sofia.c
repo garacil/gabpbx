@@ -188,6 +188,8 @@
 #include <sofia-sip/sip_header.h>
 #include <sofia-sip/sip_status.h>
 #include <sofia-sip/sip_util.h>	/* sip_response_terminates_dialog: the stack's re-INVITE failure rule */
+#include <sofia-sip/msg_mclass.h>	/* msg_find_hclass: is a header name one SIP defines (senduniqueid) */
+#include <sofia-sip/sip_hclasses.h>	/* sip_unknown_class */
 #include <sofia-sip/url.h>
 #include <sofia-sip/nua_tag.h>
 #include <sofia-sip/sip_tag.h>
@@ -787,6 +789,9 @@ AST_RWLOCK_DEFINE_STATIC(sofia_localha_lock);
 /* Guards GLOBAL sofia_cfg.contact_ha; like localha, but ALSO read+appended
  * off-thread by sofia_peer_alloc on the realtime peer-build path. */
 AST_RWLOCK_DEFINE_STATIC(sofia_contactha_lock);
+/* Guards sofia_cfg.send_uniqueid + sofia_cfg.uniqueid_header: a reload writes both at once, a new outgoing call
+ * reads both at once, so a call never sees the switch of one configuration with the name of another. */
+AST_RWLOCK_DEFINE_STATIC(sofia_uniqueid_lock);
 
 
 /* Local SIP domains for ${CHECKSIPDOMAIN()}; from [general] domain= lines. */
@@ -8839,6 +8844,99 @@ static void sofia_quoted_name_sanitize(char *s)
 	*w = '\0';
 }
 
+/* senduniqueid: may <name> be the header that carries the call's uniqueid? It must be a header name (RFC 3261
+ * §25.1: header-name = token), fit in SOFIA_UNIQUEID_HEADER_LEN, and not be a header SIP itself defines: sofia-sip
+ * parses those (From, Contact, Max-Forwards, their compact forms...) and builds the request from them, so one of
+ * them would change or break the INVITE. */
+static int sofia_uniqueid_header_name_ok(const char *name)
+{
+	msg_href_t const *hr;
+	const char *p;
+
+	if (ast_strlen_zero(name) || strlen(name) >= SOFIA_UNIQUEID_HEADER_LEN) {
+		return 0;
+	}
+	for (p = name; *p; p++) {
+		if (!((*p >= '0' && *p <= '9') || (*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z')
+				|| strchr("-.!%*_+`'~", *p))) {
+			return 0;
+		}
+	}
+	hr = msg_find_hclass(sip_default_mclass(), name, NULL);
+	return hr && hr->hr_class == sip_unknown_class;
+}
+
+/* senduniqueid=yes: store on the pvt of a new outgoing leg the header line "<uniqueidheader>: <uniqueid>\r\n" that
+ * the INVITE starting the call carries. Taken once, when the leg is created: a reload during the call changes
+ * nothing in it. The uniqueid is the one of the channel that asked for this leg (the channel running Dial: the
+ * uniqueid its CDR, its recording and the other services of the call carry), else, when no channel asked for it
+ * (an originated call), the leg's own. The value stops at the first control character (RFC 3261 §25.1,
+ * header-value), so it can never end the header or add another one. */
+static void sofia_take_uniqueid_header(struct sofia_pvt *pvt, const struct ast_channel *requestor, struct ast_channel *chan)
+{
+	char name[SOFIA_UNIQUEID_HEADER_LEN];
+	char uid[150] = "";
+	char line[SOFIA_UNIQUEID_HEADER_LEN + 150 + 4];
+	size_t len;
+	int on;
+
+	ast_rwlock_rdlock(&sofia_uniqueid_lock);
+	on = sofia_cfg.send_uniqueid;
+	ast_copy_string(name, sofia_cfg.uniqueid_header, sizeof(name));
+	ast_rwlock_unlock(&sofia_uniqueid_lock);
+	if (!on) {
+		return;
+	}
+	if (ast_strlen_zero(name)) {
+		ast_copy_string(name, SOFIA_UNIQUEID_HEADER_DEFAULT, sizeof(name));
+	}
+	if (requestor) {
+		struct ast_channel *r = (struct ast_channel *) requestor;	/* locked as the core does (set_security_requirements) */
+
+		ast_channel_lock(r);
+		ast_copy_string(uid, S_OR(r->uniqueid, ""), sizeof(uid));
+		ast_channel_unlock(r);
+	}
+	if (ast_strlen_zero(uid) && chan) {
+		ast_channel_lock(chan);
+		ast_copy_string(uid, S_OR(chan->uniqueid, ""), sizeof(uid));
+		ast_channel_unlock(chan);
+	}
+	for (len = 0; uid[len] && (unsigned char) uid[len] >= 0x20 && uid[len] != 0x7f; len++) {
+	}
+	if (!len) {
+		return;
+	}
+	snprintf(line, sizeof(line), "%s: %.*s\r\n", name, (int) len, uid);
+	ast_mutex_lock(&pvt->lock);
+	ast_string_field_set(pvt, uniqueid_hdr, line);
+	ast_mutex_unlock(&pvt->lock);
+}
+
+/* Is a header with the name of <line> ("Name: value\r\n") among the CRLF-separated header lines of <buf>? */
+static int sofia_header_name_in(const char *buf, const char *line)
+{
+	size_t n = strcspn(line, ":");
+	const char *p = buf;
+
+	while (n && p && *p) {
+		size_t m = strcspn(p, ":\r\n");
+		size_t k = m;
+
+		while (k && (p[k - 1] == ' ' || p[k - 1] == '\t')) {
+			k--;
+		}
+		if (p[m] == ':' && k == n && !strncasecmp(p, line, n)) {
+			return 1;
+		}
+		p = strchr(p, '\n');
+		if (p) {
+			p++;
+		}
+	}
+	return 0;
+}
+
 /* Concatenate the channel's __SIPADDHEADER* vars into out_buf as CRLF-separated
  * header lines for SIPTAG_HEADER_STR. Returns 1 if any were added, else 0. */
 static int sofia_build_addheader_str(struct ast_channel *chan, char *out_buf, size_t out_len)
@@ -8914,6 +9012,7 @@ int sofia_post_invite(struct sofia_pvt *pvt, struct ast_channel *ast, const char
 	char sdp_buf[4096];	/* WebRTC video (multi-PT rtcp-fb + ICE candidates) can exceed 2048 → SDP dropped fail-closed; RFC 8843/6184 headroom */
 	char addheader_buf[2048];
 	int has_addheaders;
+	char uniqueid_hdr[SOFIA_UNIQUEID_HEADER_LEN + 160];
 
 	/* Enable inband-DTMF detect after RTP setup; internal-gated on INBAND/AUTO so
 	 * non-inband peers pay zero alloc cost. */
@@ -9005,6 +9104,15 @@ int sofia_post_invite(struct sofia_pvt *pvt, struct ast_channel *ast, const char
 
 	has_addheaders = sofia_build_addheader_str(ast, addheader_buf, sizeof(addheader_buf));
 
+	/* senduniqueid: the call's uniqueid (sofia_take_uniqueid_header), unless the dialplan already gave this INVITE a
+	 * header of that name with SIPAddHeader: then that one goes, alone. */
+	ast_mutex_lock(&pvt->lock);
+	ast_copy_string(uniqueid_hdr, S_OR(pvt->uniqueid_hdr, ""), sizeof(uniqueid_hdr));
+	ast_mutex_unlock(&pvt->lock);
+	if (uniqueid_hdr[0] && has_addheaders && sofia_header_name_in(addheader_buf, uniqueid_hdr)) {
+		uniqueid_hdr[0] = '\0';
+	}
+
 	{
 		/* sofia-sip auto-emits the From-tag; we provide the URI without ;tag=. */
 		char from_buf[256];
@@ -9058,6 +9166,7 @@ int sofia_post_invite(struct sofia_pvt *pvt, struct ast_channel *ast, const char
 				SIPTAG_CONTACT_STR(contact_buf),
 				TAG_IF(preset_callid && preset_callid[0], SIPTAG_CALL_ID_STR(preset_callid)),	/* push wake-up: must match the uuid announced to the phone */
 				TAG_IF(has_addheaders, SIPTAG_HEADER_STR(addheader_buf)),
+				TAG_IF(uniqueid_hdr[0], SIPTAG_HEADER_STR(uniqueid_hdr)),	/* senduniqueid */
 				TAG_IF(rpid_buf[0], SIPTAG_HEADER_STR(rpid_buf)),
 				TAG_IF(diversion_buf[0], SIPTAG_HEADER_STR(diversion_buf)),
 				TAG_IF(st_seconds >= 0, NUTAG_SESSION_TIMER(st_seconds)),
@@ -9075,6 +9184,7 @@ int sofia_post_invite(struct sofia_pvt *pvt, struct ast_channel *ast, const char
 				SIPTAG_CONTACT_STR(contact_buf),
 				TAG_IF(preset_callid && preset_callid[0], SIPTAG_CALL_ID_STR(preset_callid)),	/* push wake-up: must match the uuid announced to the phone */
 				TAG_IF(has_addheaders, SIPTAG_HEADER_STR(addheader_buf)),
+				TAG_IF(uniqueid_hdr[0], SIPTAG_HEADER_STR(uniqueid_hdr)),	/* senduniqueid */
 				TAG_IF(rpid_buf[0], SIPTAG_HEADER_STR(rpid_buf)),
 				TAG_IF(diversion_buf[0], SIPTAG_HEADER_STR(diversion_buf)),
 				TAG_IF(st_seconds >= 0, NUTAG_SESSION_TIMER(st_seconds)),
@@ -9280,6 +9390,11 @@ static int sofia_fork_dial_one(struct sofia_pvt *pvt, struct sofia_fork *fork,
 			char contact_buf[1024];	/* sized for an opaque GRUU Contact (RFC 5627), not just sip:user@host */
 			char rpid_buf[512];
 			char diversion_buf[512];
+			char uniqueid_hdr[SOFIA_UNIQUEID_HEADER_LEN + 160];
+
+			/* senduniqueid: the master's line. sofia_take_uniqueid_header wrote it once, before the channel was
+			 * called, and nothing writes it again: read without taking a lock the callers may already order. */
+			ast_copy_string(uniqueid_hdr, S_OR(pvt->uniqueid_hdr, ""), sizeof(uniqueid_hdr));
 			/* reload-UAF: the identity builders read freeable peer
 			 * stringfields freed under peer->lock; all are pure formatting,
 			 * so hold child->peer->lock across the block. LOCK ORDER channel
@@ -9353,6 +9468,7 @@ static int sofia_fork_dial_one(struct sofia_pvt *pvt, struct sofia_fork *fork,
 					 * (nta.c:5088-5150). Empty on every normal call -> tag inert. */
 					TAG_IF(pvt->sip_callid[0], SIPTAG_CALL_ID_STR(pvt->sip_callid)),
 					SIPTAG_CONTACT_STR(contact_buf),
+					TAG_IF(uniqueid_hdr[0], SIPTAG_HEADER_STR(uniqueid_hdr)),	/* senduniqueid: every branch, the master's line */
 					TAG_IF(rpid_buf[0], SIPTAG_HEADER_STR(rpid_buf)),
 					TAG_IF(diversion_buf[0], SIPTAG_HEADER_STR(diversion_buf)),
 					TAG_IF(st_seconds >= 0, NUTAG_SESSION_TIMER(st_seconds)),
@@ -9372,6 +9488,7 @@ static int sofia_fork_dial_one(struct sofia_pvt *pvt, struct sofia_fork *fork,
 					 * (nta.c:5088-5150). Empty on every normal call -> tag inert. */
 					TAG_IF(pvt->sip_callid[0], SIPTAG_CALL_ID_STR(pvt->sip_callid)),
 					SIPTAG_CONTACT_STR(contact_buf),
+					TAG_IF(uniqueid_hdr[0], SIPTAG_HEADER_STR(uniqueid_hdr)),	/* senduniqueid: every branch, the master's line */
 					TAG_IF(rpid_buf[0], SIPTAG_HEADER_STR(rpid_buf)),
 					TAG_IF(diversion_buf[0], SIPTAG_HEADER_STR(diversion_buf)),
 					TAG_IF(st_seconds >= 0, NUTAG_SESSION_TIMER(st_seconds)),
@@ -11769,6 +11886,7 @@ static struct ast_channel *sofia_request_call(const char *type, format_t format,
 
 	pvt->owner = chan;
 	pvt->outgoing = 1; /* sofia_add_rpid reads this for ;party=calling */
+	sofia_take_uniqueid_header(pvt, requestor, chan);	/* senduniqueid: before the channel is called */
 
 	return chan;
 }
@@ -25561,6 +25679,10 @@ static void sofia_apply_stack_min_se(void)
 static void sofia_parse_general_config(struct ast_config *cfg)
 {
 	struct ast_variable *v;
+	/* senduniqueid / uniqueidheader: worked out here from this configuration alone (unset = default) and stored
+	 * together at the end, so a call never sees a half-read configuration. */
+	int send_uniqueid = 0;
+	char uniqueid_header[SOFIA_UNIQUEID_HEADER_LEN] = SOFIA_UNIQUEID_HEADER_DEFAULT;
 
 	for (v = ast_variable_browse(cfg, "general"); v; v = v->next) {
 		if (!strcasecmp(v->name, "bindaddr")) {
@@ -25903,6 +26025,25 @@ static void sofia_parse_general_config(struct ast_config *cfg)
 				ast_log(LOG_WARNING, "Sofia: '%s' is not a valid [general] maxforwards value — using default %d\n",
 					v->value, DEFAULT_MAX_FORWARDS);
 				sofia_cfg.default_max_forwards = DEFAULT_MAX_FORWARDS;
+			}
+		} else if (!strcasecmp(v->name, "senduniqueid")) {
+			/* Every INVITE that starts an outgoing call carries the call's uniqueid (sofia_take_uniqueid_header). */
+			send_uniqueid = ast_true(v->value);
+		} else if (!strcasecmp(v->name, "uniqueidheader")) {
+			/* The name of that header; unset or empty: SOFIA_UNIQUEID_HEADER_DEFAULT. */
+			char name[128];
+
+			ast_copy_string(name, v->value, sizeof(name));
+			ast_strip(name);
+			if (ast_strlen_zero(name)) {
+				ast_copy_string(uniqueid_header, SOFIA_UNIQUEID_HEADER_DEFAULT, sizeof(uniqueid_header));
+			} else if (sofia_uniqueid_header_name_ok(name)) {
+				ast_copy_string(uniqueid_header, name, sizeof(uniqueid_header));
+			} else {
+				ast_log(LOG_WARNING, "Sofia: uniqueidheader '%s' (line %d) is not a name the uniqueid can go in "
+					"(a header name of %d characters at most, RFC 3261 §25.1, and not a header SIP defines) — using '%s'\n",
+					v->value, v->lineno, SOFIA_UNIQUEID_HEADER_LEN - 1, SOFIA_UNIQUEID_HEADER_DEFAULT);
+				ast_copy_string(uniqueid_header, SOFIA_UNIQUEID_HEADER_DEFAULT, sizeof(uniqueid_header));
 			}
 		} else if (!strcasecmp(v->name, "t1min")) {
 			/* RFC 3261 §17.1.1.2 T1 retry-timer minimum (ms). Defensive 10ms floor — below that
@@ -26467,6 +26608,15 @@ static void sofia_parse_general_config(struct ast_config *cfg)
 		} else if (!strcasecmp(v->name, "register")) {
 			sofia_parse_register_line(v->value, v->lineno);
 		}
+	}
+
+	ast_rwlock_wrlock(&sofia_uniqueid_lock);
+	sofia_cfg.send_uniqueid = send_uniqueid;
+	ast_copy_string(sofia_cfg.uniqueid_header, uniqueid_header, sizeof(sofia_cfg.uniqueid_header));
+	ast_rwlock_unlock(&sofia_uniqueid_lock);
+	if (send_uniqueid) {
+		ast_verb(2, "Sofia: every INVITE that starts an outgoing call carries the call's uniqueid in '%s'\n",
+			uniqueid_header);
 	}
 }
 

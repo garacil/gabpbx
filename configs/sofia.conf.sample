@@ -1100,6 +1100,24 @@ maxexpiry      = 3600      ; maximum REGISTER expires (seconds); over-max silent
 ;maxforwards = 70    ; [general] default OR per-peer override (1-255 valid range)
 
 ;
+; --- senduniqueid / uniqueidheader: the call's uniqueid in a header of the outgoing INVITE ---
+; With senduniqueid=yes, every INVITE that starts an outgoing call carries the uniqueid of the call in a
+; header of its own, "<uniqueidheader>: <uniqueid>", so the next hop (a proxy that rates the call, another
+; PBX) can store it and join its records to the ones of this PBX. The uniqueid is the one of the channel that
+; placed the call, the one running Dial(): the uniqueid its CDR and its recording carry. A call that no
+; channel placed (an originated call) carries the uniqueid of the outgoing channel itself.
+;   - Every branch of a call to an account with several phones carries it. A re-INVITE does not.
+;   - When the dialplan already added a header of that name to the INVITE with SIPAddHeader(), that one is
+;     sent and no other.
+;   - uniqueidheader unset or empty: "Uniqueid". A name that is not a header name (RFC 3261 §25.1, 63
+;     characters at most) or that names a header SIP defines (From, Contact, Max-Forwards...) is refused at
+;     load with a WARNING, and "Uniqueid" is used.
+;   - [general] only. Read at load and reload; a call keeps what was set when it started.
+;
+;senduniqueid = no         ; yes: send it
+;uniqueidheader = Uniqueid ; the name of the header
+
+;
 ; --- t1min (chan_sip parity, RFC 3261 §17.1.1.2 T1 retry-timer minimum) ---
 ; Minimum SIP transaction retry-timer T1 in milliseconds. Default 100ms per
 ; chan_sip parity (sip.h:217 DEFAULT_T1MIN). RFC 3261 §17.1.1.2 default is 500ms;

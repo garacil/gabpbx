@@ -657,6 +657,7 @@ struct sofia_pvt {
 		AST_STRING_FIELD(outbound_proxy);	/* NAT next-hop (NUTAG_PROXY) = the contact's learned PUBLIC source; applied at the nua_invite OPERATION level for the initial INVITE + re-INVITE so the packet steers to the public src while the RURI keeps the (private) Contact. On an inbound dialog from a NAT/WebSocket caller whose INVITE came straight from the device: the source it came from (sofia_process_invite), also set as the handle's proxy. Empty = non-NAT (no override). */
 		AST_STRING_FIELD(cid_num);   /* inbound caller-id num; from sip_from, overwritten by PAI/RPID when peer->trustrpid */
 		AST_STRING_FIELD(cid_name);  /* inbound caller-id name; same chain as cid_num */
+		AST_STRING_FIELD(uniqueid_hdr);	/* outgoing leg: "<uniqueidheader>: <uniqueid>\r\n" for the INVITE that starts the call (senduniqueid=yes), taken once by sofia_request_call; empty = no such header */
 	);
 	enum sofia_dialog_state state;
 	int dtmfmode;			/* CONFIGURED/admin DTMF mode (SOFIA_DTMF_*): from the peer, or SIPDtmfMode(). Stays put across re-INVITE so AUTO keeps re-resolving. */
@@ -1353,6 +1354,11 @@ void sofia_media_bindaddr(struct ast_sockaddr *addr);
 /* The interfaces a listener is restricted to: its own key (may be NULL), else bindinterface=. NULL = any. */
 const char *sofia_listener_interfaces(const char *own);
 
+/* senduniqueid / uniqueidheader: the room for the header name (63 characters at most) and the name used when
+ * uniqueidheader is unset, empty or not a name chan_sofia may send. */
+#define SOFIA_UNIQUEID_HEADER_LEN	64
+#define SOFIA_UNIQUEID_HEADER_DEFAULT	"Uniqueid"
+
 /* The [general] configuration block. Defined once in chan_sofia.c (static sofia_cfg);
  * the named type lets split modules reference it. */
 struct sofia_config {
@@ -1422,6 +1428,10 @@ struct sofia_config {
 	int default_expiry; /* default 120s — fallback when peer omits expires + for peer->expiresecs */
 	int default_usereqphone;    /* RFC 3966 telephone-uri ;user=phone for E.164 via PSTN gateways; default 0 */
 	int default_max_forwards;   /* RFC 3261 §20.22 Max-Forwards initial value (0 → 483 Too Many Hops); emitted via SIPTAG_MAX_FORWARDS_STR */
+	/* The call's uniqueid in a header of every INVITE that starts an outgoing call. [general]-only. Written only at
+	 * the end of sofia_parse_general_config and read only by sofia_request_call, both under sofia_uniqueid_lock. */
+	int send_uniqueid;          /* senduniqueid=yes|no; default no */
+	char uniqueid_header[SOFIA_UNIQUEID_HEADER_LEN];	/* uniqueidheader=; always a valid name: SOFIA_UNIQUEID_HEADER_DEFAULT when unset or not valid */
 	int t1min;                  /* RFC 3261 §17.1.1.2 minimum allowed Timer T1 (ms); default 100; floor used to validate default_timer_t1 (default_timer_t1 is what is emitted via NTATAG_SIP_T1) */
 	/* [general] media-layer policy flags. */
 	int relaxdtmf;              /* ast_dsp DSP_DIGITMODE_RELAXDTMF flag; default FALSE */
