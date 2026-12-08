@@ -1,3 +1,20 @@
+## 1.9.39 — realtime values that hold a `;` stay whole when they come from the query cache
+
+`res_config_pgsql.so` changes; `gabpbx` only in its version number. Sofia-SIP stays at `v2.1.1`. This release also
+carries 1.9.38, which had no release of its own.
+
+### Fixed
+
+- **A realtime value with a `;` was cut after the first lookup.** The PostgreSQL realtime driver splits every value at
+  `;` (a list such as `allow=alaw;ulaw` becomes several variables) and did it in the buffer of the query result
+  itself. When the result is served from the query cache, that buffer is the stored one: the first lookup left a NUL
+  where each `;` was, and every later lookup of the same query saw the value cut at the first `;` until the cache entry
+  was refreshed. Each value is now copied before it is split; repeated lookups return it whole.
+
+### Upgrading
+
+Replace `res_config_pgsql.so` (and `gabpbx` for the version number) and restart.
+
 ## 1.9.38 — chan_sofia can carry the call's uniqueid in a header of the outgoing INVITE
 
 `chan_sofia.so` changes; `gabpbx` only in its version number. Sofia-SIP stays at `v2.1.1`.
