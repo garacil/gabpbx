@@ -1193,16 +1193,19 @@ static struct ast_config *realtime_multi_pgsql(const char *database, const char 
 
 	va_end(ap);
 
-        if (!(centry = pgsql_cache_get(sql->__AST_STR_STR, func))) {
-                if (!(result = sendsql(sql->__AST_STR_STR, func, NULL))) {
-                        ast_log(LOG_WARNING, "Postgresql RealTime: Failed. Check debug for more info.\n");
-                        return NULL;
-                }
-                cache = 1;
-        } else {
-                result = centry->res;	/* alive while we hold the reference */
-                cache = 0;
-        }
+	/* As realtime_pgsql: only a family with a selectfunc goes through the cache. Its query is
+	 * registered by the selectfunc and invalidated by the notifier; any other query would be
+	 * cached for ever with nothing to invalidate it. */
+	if (func && (centry = pgsql_cache_get(sql->__AST_STR_STR, func))) {
+		result = centry->res;	/* alive while we hold the reference */
+		cache = 0;
+	} else {
+		if (!(result = sendsql(sql->__AST_STR_STR, func, NULL))) {
+			ast_log(LOG_WARNING, "Postgresql RealTime: Failed. Check debug for more info.\n");
+			return NULL;
+		}
+		cache = func ? 1 : -1;
+	}
 
 	ast_debug(1, "PostgreSQL RealTime: Result=%p\n", result);
 
@@ -1263,6 +1266,8 @@ static struct ast_config *realtime_multi_pgsql(const char *database, const char 
                 if (!pgsql_cache_add(sql->__AST_STR_STR, result, func))
                         PQclear(result);
         }
+	if (cache == -1)
+		PQclear(result);
 
 	return cfg;
 }
