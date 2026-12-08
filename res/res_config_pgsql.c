@@ -373,8 +373,12 @@ int pgsql_reconnect(int pgsqlCurrent)
                         PQfinish(pgsqlConn[pgsqlCurrent]);
                         pgsqlConn[pgsqlCurrent] = NULL;
                         pgsqlConn[pgsqlCurrent] = PQsetdbLogin(dbhost, dbport, NULL, NULL, dbname, dbuser, dbpass);
-                } else
+                } else {
+                        /* the server's version decides has_schema_support (find_table on «schema.table»), as
+                         * upstream's pgsql_reconnect sets it: it was never set here, so it stayed 0 */
+                        version = PQserverVersion(pgsqlConn[pgsqlCurrent]);
                         return 1;
+                }
         }
 
         if ((!pgsqlConn[pgsqlCurrent]) || (PQstatus(pgsqlConn[pgsqlCurrent]) != CONNECTION_OK)) {
@@ -394,6 +398,7 @@ int pgsql_reconnect(int pgsqlCurrent)
         }
 
         pgsqltime[pgsqlCurrent] = time(NULL);
+        version = PQserverVersion(pgsqlConn[pgsqlCurrent]);
         return 1;
 }
 
@@ -1445,6 +1450,7 @@ static int update2_pgsql(const char *database, const char *tablename, va_list ap
 		}
 
 		ast_str_append(&sql, 0, "%s %s='%s'", first ? "" : ",", newparam, ast_str_buffer(escapebuf));
+		first = 0;	/* as upstream: without it a SET of two columns had no comma */
 	}
 	release_table(table);
 
