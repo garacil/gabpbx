@@ -1058,7 +1058,11 @@ static struct ast_variable *realtime_pgsql(const char *database, const char *tab
 			fieldnames[i] = PQfname(result, i);
 		for (rowIndex = 0; rowIndex < num_rows; rowIndex++) {
 			for (i = 0; i < numFields; i++) {
-				stringp = PQgetvalue(result, rowIndex, i);
+				/* Split a copy: the result can be the cached one, read again by later lookups, and
+				 * strsep/ast_strip/ast_realtime_decode_chunk write into what they are given. */
+				char *value = ast_strdup(PQgetvalue(result, rowIndex, i));
+
+				stringp = value;
 				while (stringp) {
 					chunk = strsep(&stringp, ";");
 					if (chunk && !ast_strlen_zero(ast_realtime_decode_chunk(ast_strip(chunk)))) {
@@ -1072,6 +1076,7 @@ static struct ast_variable *realtime_pgsql(const char *database, const char *tab
 						}
 					}
 				}
+				ast_free(value);
 			}
 		}
 		ast_free(fieldnames);
@@ -1219,7 +1224,10 @@ static struct ast_config *realtime_multi_pgsql(const char *database, const char 
 			if (!(cat = ast_category_new("","",99999)))
 				continue;
 			for (i = 0; i < numFields; i++) {
-				stringp = PQgetvalue(result, rowIndex, i);
+				/* Split a copy: the result can be the cached one (see realtime_pgsql). */
+				char *value = ast_strdup(PQgetvalue(result, rowIndex, i));
+
+				stringp = value;
 				while (stringp) {
 					chunk = strsep(&stringp, ";");
 					if (chunk && !ast_strlen_zero(ast_realtime_decode_chunk(ast_strip(chunk)))) {
@@ -1230,6 +1238,7 @@ static struct ast_config *realtime_multi_pgsql(const char *database, const char 
 						ast_variable_append(cat, var);
 					}
 				}
+				ast_free(value);
 			}
 			ast_category_append(cfg, cat);
 		}
