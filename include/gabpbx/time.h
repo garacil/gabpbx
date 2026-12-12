@@ -195,11 +195,21 @@ struct timeval ast_tv(ast_time_t sec, ast_suseconds_t usec),
  * \brief Returns a timeval corresponding to the duration of n samples at rate r.
  * Useful to convert samples to timevals, or even milliseconds to timevals
  * in the form ast_samp2tv(milliseconds, 1000)
+ *
+ * \note Exact at every rate (the microseconds are rounded down). The old body,
+ * ((_nsamp % _rate) * (4000000 / _rate)) / 4, was "accurate up to 32000Hz": at
+ * 48 kHz 4000000 / 48000 truncates to 83, so the 960 samples of a 20 ms Opus frame
+ * counted 19.92 ms. ast_translate predicts the delivery time of every frame it
+ * makes with this function (main/translate.c), and the RTP layer takes the
+ * timestamp from that time in whole milliseconds (res_rtp_gabpbx.c,
+ * ast_rtp_raw_write): Opus frames encoded by ast_translate from frames that
+ * carry a delivery time advanced 912 per 20 ms packet instead of 960, a clock 5%
+ * slow. Asterisk's later versions compute it in floating point.
  */
 AST_INLINE_API(
 struct timeval ast_samp2tv(unsigned int _nsamp, unsigned int _rate),
 {
-	return ast_tv(_nsamp / _rate, ((_nsamp % _rate) * (4000000 / _rate)) / 4); /* this calculation is accurate up to 32000Hz. */
+	return ast_tv(_nsamp / _rate, (ast_suseconds_t) ((int64_t) (_nsamp % _rate) * 1000000 / _rate));
 }
 )
 
