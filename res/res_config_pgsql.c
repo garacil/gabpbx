@@ -427,18 +427,32 @@ static int pgsql_failure_is_backend(PGconn *conn, PGresult *res)
 PGresult *execsql(char *sql, char *func, char *keyfield, int pgsqlCurrent)
 {
         PGresult *res = NULL;
-        char cmd[1024];
+        char *cmd = NULL, *built = NULL;
         char *sql2 = NULL;
 
+        /* The command is built at its own size: it was copied into a char[1024], so any longer INSERT or UPDATE
+         * reached the server cut («unterminated quoted string») and failed. */
         if (func) {
                 sql2 = rep_quotation(sql);
-                if (!keyfield)
-                        snprintf(cmd, sizeof(cmd), "SELECT * FROM %s(E'%s', '%s')", func, sql2, ast_config_AST_SYSTEM_NAME);
-                else
-                        snprintf(cmd, sizeof(cmd), "SELECT * FROM %s(E'%s', '%s', '%s')", func, sql2,
-                          ast_config_AST_SYSTEM_NAME, keyfield);
+                if (!keyfield) {
+                        if (ast_asprintf(&built, "SELECT * FROM %s(E'%s', '%s')", func, sql2, ast_config_AST_SYSTEM_NAME) < 0) {
+                                built = NULL;
+                        }
+                } else {
+                        if (ast_asprintf(&built, "SELECT * FROM %s(E'%s', '%s', '%s')", func, sql2,
+                          ast_config_AST_SYSTEM_NAME, keyfield) < 0) {
+                                built = NULL;
+                        }
+                }
+                cmd = built;
         } else {
-                ast_copy_string(cmd, sql, sizeof(cmd));
+                cmd = sql;
+        }
+        if (!cmd) {
+                ast_log(LOG_ERROR, "FATAL ERROR: No memory for the SQL command.\n");
+                free(sql2);
+                ast_free(built);
+                return NULL;
         }
 
         if (option_debug > 3)
@@ -447,12 +461,14 @@ PGresult *execsql(char *sql, char *func, char *keyfield, int pgsqlCurrent)
         if (!pgsql_reconnect(pgsqlCurrent)) {
                 ast_realtime_backend_failed();	/* no connection to the database */
                 free(sql2);
+                ast_free(built);
                 return NULL;
         }
 
         if (!sql) {
                 ast_log(LOG_ERROR,"FATAL ERROR: No SQL command.\n");
                 free(sql2);
+                ast_free(built);
                 return NULL;
         }
 
@@ -465,6 +481,7 @@ PGresult *execsql(char *sql, char *func, char *keyfield, int pgsqlCurrent)
                         if (res)
                                 PQclear(res);
                         free(sql2);
+                        ast_free(built);
                         return NULL;
                 }
                 if (res)
@@ -478,10 +495,12 @@ PGresult *execsql(char *sql, char *func, char *keyfield, int pgsqlCurrent)
                         if (res)
                                 PQclear(res);
                         free(sql2);
+                        ast_free(built);
                         return NULL;
                 }
         }
         free(sql2);
+        ast_free(built);
         ast_realtime_backend_answered();	/* the query ran: an earlier failure of this lookup (a cache refresh) is over */
         return res;
 }
