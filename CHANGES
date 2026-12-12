@@ -1,3 +1,35 @@
+## 1.9.40 — the Opus that gabpbx encodes keeps its RTP timing
+
+`codec_opus.so` and `res_config_pgsql.so` change; `gabpbx` only in its version number. Sofia-SIP stays at `v2.1.1`.
+
+### Fixed
+
+- **Opus encoded by gabpbx had the RTP marker bit on every packet and timestamps taken from the wall clock.** The
+  encoder counted each frame's samples at its own rate (160 for 20 ms at 8 kHz, 320 at 16 kHz). The RTP clock of Opus
+  is 48 kHz whatever rate the encoder works at (RFC 7587 §4.1), and the core counts Opus at 48000 Hz. The RTP stack
+  predicted each next timestamp 800 ticks short, more than the skew it tolerates, dropped the prediction, took the
+  wall clock instead and set the marker bit on every packet. A WebRTC phone re-synchronised its playout on each packet
+  and the voice sounded broken. Only calls where gabpbx itself encodes Opus (an Opus leg fed by another codec or by an
+  application) were affected; Opus relayed between two Opus legs was not. The frame's samples are now counted at
+  48 kHz: the timestamps advance 960 per 20 ms and the marker bit is set only where the stream starts again.
+- **The Opus encoder lost audio when more than 20 ms came in at once.** It encoded every 20 ms block in its buffer
+  and returned only the last packet. What has come in is now encoded as one Opus frame of 20, 40 or 60 ms, and the
+  rest waits for the next frame.
+- **Realtime tables in a PostgreSQL schema (`schema.table`) could not be updated.** The driver never read the
+  server's version on connect, so it believed the server had no schemas and looked for a table literally named
+  `schema.table`: update, update2, destroy and require failed on such a table. The version is now read on connect,
+  as upstream Asterisk does.
+- **A realtime update2 that set two or more columns** built `SET a='x' b='y'`, without the comma, and the database
+  refused it. Fixed as upstream.
+- **A multi-row realtime lookup of a family without a `selectfunc` was cached for ever.** Only the queries of a family
+  with a `selectfunc` are invalidated by the notifier, but the multi-row lookup cached every query, so rows added or
+  deleted later were never seen. It now does as the single-row lookup: without a `selectfunc` the query goes to the
+  database every time.
+
+### Upgrading
+
+Replace `codec_opus.so`, `res_config_pgsql.so` (and `gabpbx` for the version number) and restart.
+
 ## 1.9.39 — realtime values that hold a `;` stay whole when they come from the query cache
 
 `res_config_pgsql.so` changes; `gabpbx` only in its version number. Sofia-SIP stays at `v2.1.1`. This release also
