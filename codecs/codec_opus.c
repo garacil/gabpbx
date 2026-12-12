@@ -158,38 +158,48 @@ static int lintoop_framein(struct ast_trans_pvt *pvt, struct ast_frame *f)
 	return 0;
 }
 
+/*
+ * One packet per call: the core asks for one frame out per frame in (main/translate.c, ast_translate). What has
+ * come in is encoded as ONE Opus frame of 20, 40 or 60 ms (the longest frame opus_encode() takes, opus.h); what is
+ * left waits for the next call. Before, every 20 ms block was encoded and only the last one was returned: with 40 ms
+ * in, the first 20 ms were lost.
+ *
+ * The samples of the frame are counted at 48 kHz: the RTP clock of Opus is 48 kHz whatever rate the encoder works
+ * at (RFC 7587 section 4.1), and the core counts Opus at 48000 Hz (main/frame.c). Counted at the encoder's rate
+ * (160 for 20 ms at 8 kHz), res_rtp_gabpbx predicted the next RTP timestamp 800 ticks short, threw the prediction
+ * away (MAX_TIMESTAMP_SKEW 640), took the wall clock instead and set the marker bit on EVERY packet: a WebRTC phone
+ * re-synchronised its playout on each packet and the voice sounded broken (measured on a call encoded by gabpbx
+ * towards a WebRTC phone: 841 markers in 841 packets, timestamp steps 864..1008).
+ */
 static struct ast_frame *lintoop_frameout(struct ast_trans_pvt *pvt)
 {
 	struct opus_coder_pvt *opvt = pvt->pvt;
-	int samples = 0;
-	int datalen;
+	int frames, samples, datalen;
 
 	if (pvt->samples < opvt->frame_size) {
 		return NULL;
 	}
 
-	while (pvt->samples >= opvt->frame_size) {
-		datalen = opus_encode(opvt->opus,
-			opvt->buf + samples,
-			opvt->frame_size,
-			pvt->outbuf.uc,
-			pvt->t->buf_size);
-
-		samples += opvt->frame_size;
-		pvt->samples -= opvt->frame_size;
-
-		if (datalen < 0) {
-			ast_log(LOG_ERROR, "Opus encode error: %s\n", opus_strerror(datalen));
-			return NULL;
-		}
+	frames = pvt->samples / opvt->frame_size;
+	if (frames > 3) {
+		frames = 3;		/* 60 ms */
 	}
+	samples = frames * opvt->frame_size;
 
+	datalen = opus_encode(opvt->opus, opvt->buf, samples, pvt->outbuf.uc, pvt->t->buf_size);
+
+	pvt->samples -= samples;
 	/* Move leftover samples to front */
 	if (pvt->samples) {
-		memmove(opvt->buf, opvt->buf + samples, pvt->samples * 2);
+		memmove(opvt->buf, opvt->buf + samples, pvt->samples * sizeof(int16_t));
 	}
 
-	return ast_trans_frameout(pvt, datalen, samples);
+	if (datalen < 0) {
+		ast_log(LOG_ERROR, "Opus encode error: %s\n", opus_strerror(datalen));
+		return NULL;
+	}
+
+	return ast_trans_frameout(pvt, datalen, samples * (48000 / opvt->sampling_rate));
 }
 
 static void lintoop_destroy(struct ast_trans_pvt *arg)
