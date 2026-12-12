@@ -175,6 +175,10 @@ static int manager_log(struct ast_cdr *cdr)
 	if (customfields && ast_str_strlen(customfields)) {
 		struct ast_channel *dummy = ast_dummy_channel_alloc();
 		if (!dummy) {
+			/* Release the read lock taken above: returning with it held would make the next
+			 * reload() block forever on the write lock in load_config(), and with it the whole
+			 * module reload, which runs under the loader's reload lock. */
+			ast_rwlock_unlock(&customfields_lock);
 			ast_log(LOG_ERROR, "Unable to allocate channel for variable substitution.\n");
 			return 0;
 		}
