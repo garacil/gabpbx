@@ -18117,7 +18117,9 @@ static int sofia_add_rpid(struct sofia_pvt *pvt, char *header_buf, size_t header
 	{
 		const char *privacy_str = "off";
 		const char *screen_str = "no";
-		const char *party_str = pvt->outgoing ? "calling" : "called";
+		/* A fork branch is an INVITE this side sends (its own pvt, which does not carry outgoing): calling, as a
+		 * single-contact INVITE (draft-ietf-sip-privacy-04 rpi-pty-type; chan_sip.c add_rpid). */
+		const char *party_str = (pvt->outgoing || pvt->is_fork_child) ? "calling" : "called";
 		int restricted = 0;
 
 		switch (lid_pres) {
