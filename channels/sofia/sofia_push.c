@@ -983,6 +983,7 @@ enum sofia_push_park_state {
 	SOFIA_PUSH_COLLECTING,	/* multi-ring: first wake REGISTER seen; holding push_resume_window s so every pushed device binds before the fork */
 	SOFIA_PUSH_RESUMING,	/* claimed by the resume path; terminal for everyone else */
 	SOFIA_PUSH_APPENDING,	/* fork resume posted; entry stays live so a LATER wake REGISTER appends a branch while the call still rings (Android only registers after the user accepts the card) */
+	SOFIA_PUSH_SINGLE,	/* the call rings on ONE binding outside a fork (single resume, or the in-flight leg kept it): the entry waits for the outcome, the answer or the hangup, to tell the other pushed devices why their card ends */
 	SOFIA_PUSH_DONE,
 };
 
@@ -1015,6 +1016,7 @@ struct sofia_push_park {
 	char pushed_live_inst[SOFIA_PUSH_MAX_DEVICES][128];	/* +sip.instance of the devices pushed while live */
 	char pushed_dev[SOFIA_PUSH_MAX_DEVICES][SOFIA_PUSH_DEVID_MAX];
 	int cancel_sent;		/* the call_cancel pushes went out (once per call; entry lock) */
+	int answered_noted;		/* sofia_push_answered_note ran (once per call; entry lock) */
 };
 
 #define SOFIA_PUSH_PARK_MAX_PER_PEER 4
@@ -1265,7 +1267,9 @@ static void sofia_push_renotify_waiting(const char *peername, struct sofia_push_
  * (push_type fcm) that did not get an INVITE for this call: the dialed bindings, and keep_inst
  * when the call went to one binding outside the fork ("" = that binding has no instance, so a
  * device without one may be it and is skipped). iOS is never sent one: a VoIP push must
- * report a call, and a woken iPhone gets the INVITE and the CANCEL. Once per entry. Both
+ * report a call, and a woken iPhone gets the INVITE and the CANCEL: those of the call when it
+ * joins it while it rings, or the pair sofia_push_answered_on_register sends it when the call
+ * was answered before it woke. Once per entry. Both
  * lanes, like the call push: native first, the script sender (send_push_cancel.py) when the
  * native lane cannot serve it. Any thread holding no pvt/peer/entry lock (the channel lock
  * may be held: only the cache entry lock, a leaf, and the sender queues are taken). */
@@ -1386,6 +1390,189 @@ static void sofia_push_send_cancels(struct sofia_push_park *e, const char *reaso
 			callid, peername, reason, sent, nsnap);
 		sofia_push_renotify_waiting(peername, e);
 	}
+}
+
+/* ---------- "answered elsewhere", told by SIP to a device that wakes after the answer ----------
+ *
+ * A pushed device that got no INVITE learns how the call ended from a call_cancel push only when it is an
+ * Android (FCM) one (sofia_push_send_cancels). Any other (an iPhone: a VoIP push must report a call) learns
+ * nothing: its REGISTER comes after another device or destination answered and finds no call, so its card
+ * ends as a call the caller hung up, a missed call. For those devices a record of the answered call is kept
+ * for push_wait seconds, the time a pushed device has to wake for a call; when the REGISTER of one of them
+ * comes inside it, its binding gets an INVITE with the announced Call-ID and at once the CANCEL with
+ * Reason: SIP;cause=200 (sofia_push_tell_answered_elsewhere), what a device that was ringing gets.
+ * No timer: expired records go at the next REGISTER or the next record. */
+
+struct sofia_push_answered {
+	char peername[128];		/* container key (several records per peer allowed) */
+	char callid[64];		/* the Call-ID the push announced */
+	char cid_num[80];
+	char cid_name[80];
+	char exten[AST_MAX_EXTENSION];	/* the user part of the call's request URI */
+	time_t until;
+	int ninst;
+	char inst[SOFIA_PUSH_MAX_DEVICES][128];	/* +sip.instance of each device to tell; "" once told (record lock) */
+};
+
+#define SOFIA_PUSH_ANSWERED_MAX 256
+
+static struct ao2_container *sofia_push_answered;
+
+static int sofia_push_answered_hash(const void *obj, const int flags)
+{
+	const struct sofia_push_answered *a = obj;
+	return ast_str_case_hash(a->peername);
+}
+
+static int sofia_push_answered_cmp(void *obj, void *arg, int flags)
+{
+	struct sofia_push_answered *a = obj, *b = arg;
+	return strcasecmp(a->peername, b->peername) ? 0 : CMP_MATCH;	/* no CMP_STOP: several per peer */
+}
+
+static void sofia_push_answered_purge(time_t now)
+{
+	struct ao2_iterator it = ao2_iterator_init(sofia_push_answered, 0);
+	struct sofia_push_answered *a;
+
+	while ((a = ao2_iterator_next(&it))) {
+		if (a->until < now) {
+			ao2_unlink(sofia_push_answered, a);
+		}
+		ao2_ref(a, -1);
+	}
+	ao2_iterator_destroy(&it);
+}
+
+/* The call of this entry was answered on another device or destination: keep the record for the pushed
+ * devices that got neither the INVITE (dialed_inst, keep_inst) nor a call_cancel push (not Android FCM)
+ * and that a REGISTER can be matched to (a +sip.instance). Once per entry. Same lock context as
+ * sofia_push_send_cancels: no pvt/peer/entry lock held. */
+static void sofia_push_answered_note(struct sofia_push_park *e, const char *keep_inst)
+{
+	char pushed[SOFIA_PUSH_MAX_DEVICES][SOFIA_PUSH_DEVID_MAX];
+	char joined[SOFIA_PUSH_MAX_DEVICES + 1][128];
+	struct sofia_push_answered *a;
+	struct sofia_push_tokens *te;
+	int npushed, njoined = 0, i, k;
+	time_t now = time(NULL);
+
+	if (!sofia_push_answered) {
+		return;
+	}
+	if (!(a = ao2_alloc(sizeof(*a), NULL))) {
+		return;
+	}
+	ao2_lock(e);
+	if (e->answered_noted || !e->npushed) {
+		ao2_unlock(e);
+		ao2_ref(a, -1);
+		return;
+	}
+	e->answered_noted = 1;
+	npushed = e->npushed;
+	memcpy(pushed, e->pushed_dev, sizeof(pushed));
+	for (i = 0; i < e->ndialed && i < SOFIA_PUSH_MAX_DEVICES; i++) {
+		ast_copy_string(joined[njoined++], e->dialed_inst[i], sizeof(joined[0]));
+	}
+	ast_copy_string(a->peername, e->peername, sizeof(a->peername));
+	ast_copy_string(a->callid, e->callid, sizeof(a->callid));
+	ast_copy_string(a->cid_num, e->cid_num, sizeof(a->cid_num));
+	ast_copy_string(a->cid_name, e->cid_name, sizeof(a->cid_name));
+	ao2_unlock(e);
+	if (keep_inst) {
+		ast_copy_string(joined[njoined++], keep_inst, sizeof(joined[0]));
+	}
+	if (e->pvt) {
+		ast_copy_string(a->exten, S_OR(e->pvt->exten, ""), sizeof(a->exten));	/* set once, before the call was placed */
+	}
+	a->until = now + sofia_cfg.push_wait;
+
+	if (!(te = sofia_push_entry_get(a->peername, 0))) {
+		ao2_ref(a, -1);
+		return;
+	}
+	ao2_lock(te);
+	for (i = 0; i < npushed; i++) {
+		struct sofia_push_device *d = NULL;
+		for (k = 0; k < te->ndev; k++) {
+			if (!strcasecmp(te->dev[k].device_id, pushed[i])) {
+				d = &te->dev[k];
+				break;
+			}
+		}
+		if (!d || !d->instance[0]
+				|| (!strcasecmp(d->platform, "android") && !strcasecmp(d->push_type, "fcm"))) {
+			continue;	/* gone, not matchable to a REGISTER, or told by its call_cancel push */
+		}
+		for (k = 0; k < njoined && strcasecmp(d->instance, joined[k]); k++) {
+		}
+		if (k < njoined) {
+			continue;	/* it got the INVITE: the CANCEL of that INVITE tells it */
+		}
+		ast_copy_string(a->inst[a->ninst++], d->instance, sizeof(a->inst[0]));
+	}
+	ao2_unlock(te);
+	ao2_ref(te, -1);
+
+	if (a->ninst) {
+		sofia_push_answered_purge(now);
+		if (ao2_container_count(sofia_push_answered) < SOFIA_PUSH_ANSWERED_MAX) {
+			ao2_link(sofia_push_answered, a);
+			ast_debug(1, "Sofia PUSH: %s peer='%s' - answered elsewhere: %d pushed device(s) to tell by SIP if they wake in %ds\n",
+				a->callid, a->peername, a->ninst, sofia_cfg.push_wait);
+		}
+	}
+	ao2_ref(a, -1);
+}
+
+/* A REGISTER bound (or refreshed) a binding: if its device was pushed for a call answered elsewhere
+ * before it woke, tell it now, once. sofia_thread (REGISTER tail), no lock held. */
+static void sofia_push_answered_on_register(struct sofia_peer *peer, const struct sofia_register_update *update)
+{
+	struct ao2_iterator it;
+	struct sofia_push_answered *a;
+	struct sofia_contact *c;
+	char inst[128];
+	time_t now = time(NULL);
+
+	if (!sofia_push_answered || !peer || !update || ast_sockaddr_isnull(&update->new_src)
+			|| !ao2_container_count(sofia_push_answered)) {
+		return;
+	}
+	if (!(c = sofia_peer_find_contact_by_addr(peer, &update->new_src))) {
+		return;
+	}
+	ao2_lock(c);
+	ast_copy_string(inst, c->instance_id, sizeof(inst));
+	ao2_unlock(c);
+	it = ao2_iterator_init(sofia_push_answered, 0);
+	while ((a = ao2_iterator_next(&it))) {
+		int tell = 0, i;
+
+		if (a->until < now) {
+			ao2_unlink(sofia_push_answered, a);
+		} else if (inst[0] && !strcasecmp(a->peername, peer->name)) {
+			ao2_lock(a);
+			for (i = 0; i < a->ninst; i++) {
+				if (a->inst[i][0] && !strcasecmp(a->inst[i], inst)) {
+					a->inst[i][0] = '\0';
+					tell = 1;
+					break;
+				}
+			}
+			ao2_unlock(a);
+		}
+		if (tell) {
+			ast_verb(2, "Sofia PUSH: %s peer='%s' - answered elsewhere before this device woke: INVITE + CANCEL (Reason SIP;cause=200) to its binding\n",
+				a->callid, a->peername);
+			sofia_push_log_event(a->peername, "", a->callid, "answered_elsewhere", "sip");
+			sofia_push_tell_answered_elsewhere(peer, c, a->exten, a->callid, a->cid_num, a->cid_name);
+		}
+		ao2_ref(a, -1);
+	}
+	ao2_iterator_destroy(&it);
+	ao2_ref(c, -1);
 }
 
 /* push_wait fired (sched thread, sched lock NOT held). No nua call is made here, so no
@@ -1596,6 +1783,30 @@ static struct sofia_push_park *sofia_push_park_create(struct sofia_pvt *pvt, con
 	return e;
 }
 
+/* The entry is SINGLE (the call rings on one binding outside a fork): record the binding that got the INVITE
+ * and mark the pvt so its hangup reaps the entry. sofia_hangup clears the owner and reads the flag under
+ * pvt->lock: either it sees the flag, or the owner is already gone here and the entry is reaped now (the
+ * idiom of sofia_push_guard_cb). No lock held; the entry lock and pvt->lock are taken one after the other. */
+static void sofia_push_single_commit(struct sofia_push_park *e, struct sofia_pvt *pvt, const char *inst)
+{
+	int gone;
+
+	ao2_lock(e);
+	if (e->ndialed < SOFIA_PUSH_MAX_DEVICES) {
+		ast_copy_string(e->dialed_inst[e->ndialed++], S_OR(inst, ""), sizeof(e->dialed_inst[0]));
+	}
+	ao2_unlock(e);
+	ast_mutex_lock(&pvt->lock);
+	gone = !pvt->owner;
+	if (!gone) {
+		pvt->push_single = 1;
+	}
+	ast_mutex_unlock(&pvt->lock);
+	if (gone) {
+		sofia_push_on_pvt_hangup(pvt, 0);
+	}
+}
+
 /* ---------- P2: the no-provisional guard ----------
  *
  * A suspended phone keeps its connection-oriented socket open but never processes the
@@ -1738,23 +1949,42 @@ void sofia_push_guard_progress(struct sofia_pvt *pvt, int status)
 		struct ao2_iterator it = ao2_iterator_init(sofia_push_parked, 0);
 		struct sofia_push_park *e;
 		while ((e = ao2_iterator_next(&it))) {
-			int won = 0;
-			if (e->pvt == pvt && e->inflight) {
+			int won = 0, answered = 0, single = 0;
+			if (e->pvt == pvt) {
 				ao2_lock(e);
-				if (e->state == SOFIA_PUSH_PARKED) {
-					e->state = SOFIA_PUSH_DONE;
+				if (e->inflight && e->state == SOFIA_PUSH_PARKED) {
+					/* The in-flight leg lives: it keeps the call and no leg is swapped. While it
+					 * only rings (1xx) the entry stays, to tell the other pushed devices the
+					 * outcome when it is known; a final response is the outcome. */
+					e->state = (status < 200) ? SOFIA_PUSH_SINGLE : SOFIA_PUSH_DONE;
+					single = (status < 200);
 					won = 1;
+				} else if (e->state == SOFIA_PUSH_SINGLE && status >= 200 && status < 300) {
+					e->state = SOFIA_PUSH_DONE;	/* the one binding that rang answered */
+					answered = 1;
 				}
 				ao2_unlock(e);
 				if (won) {
-					char a_inst[128];
 					sofia_push_park_cancel_timer(e);
 					ast_verb(2, "Sofia PUSH: unparked %s peer='%s' - the in-flight leg progressed (%d), old leg wins\n",
 						e->callid, e->peername, status);
 					sofia_push_log_event(e->peername, "", e->callid, "unparked", "");
-					/* The other pushed devices will get no INVITE for this call. */
+				}
+				if (single) {
+					/* The other pushed devices get no INVITE for this call. Their cards stay until
+					 * it is answered (guard_progress again) or ends (sofia_push_on_pvt_hangup). */
+					char a_inst[128];
 					sofia_push_pvt_instance(pvt, a_inst, sizeof(a_inst));
-					sofia_push_send_cancels(e, status < 300 ? "answered_elsewhere" : "cancelled", a_inst);
+					sofia_push_single_commit(e, pvt, a_inst);
+				} else if (won || answered) {
+					char a_inst[128];
+					sofia_push_pvt_instance(pvt, a_inst, sizeof(a_inst));
+					if (status < 300) {
+						sofia_push_send_cancels(e, "answered_elsewhere", a_inst);
+						sofia_push_answered_note(e, a_inst);	/* for the devices no push can tell */
+					} else {
+						sofia_push_send_cancels(e, "cancelled", a_inst);
+					}
 					ao2_unlink(sofia_push_parked, e);
 				}
 			}
@@ -1880,8 +2110,8 @@ void sofia_push_on_pvt_hangup(struct sofia_pvt *pvt, int answered_elsewhere)
 		if (e->pvt == pvt) {
 			ao2_lock(e);
 			if (e->state == SOFIA_PUSH_PARKED || e->state == SOFIA_PUSH_COLLECTING
-					|| e->state == SOFIA_PUSH_APPENDING) {
-				was_appending = (e->state == SOFIA_PUSH_APPENDING);
+					|| e->state == SOFIA_PUSH_APPENDING || e->state == SOFIA_PUSH_SINGLE) {
+				was_appending = (e->state == SOFIA_PUSH_APPENDING || e->state == SOFIA_PUSH_SINGLE);
 				e->state = SOFIA_PUSH_DONE;
 				won = 1;
 			}
@@ -1890,8 +2120,12 @@ void sofia_push_on_pvt_hangup(struct sofia_pvt *pvt, int answered_elsewhere)
 				sofia_push_park_cancel_timer(e);
 				sofia_push_collect_cancel_timer(e);
 				/* Parked: no device got the INVITE. Appending: those that never joined the
-				 * fork (no-op when an answer already sent them). */
+				 * fork (no-op when an answer already sent them). Single: the other pushed
+				 * devices, told now that the outcome is known (no-op after an answer). */
 				sofia_push_send_cancels(e, answered_elsewhere ? "answered_elsewhere" : "cancelled", NULL);
+				if (answered_elsewhere) {
+					sofia_push_answered_note(e, NULL);	/* another destination answered: for the devices no push can tell */
+				}
 				if (was_appending) {
 					/* the call was DELIVERED (fork resume) and has now ended; this is
 					 * just the late-append window closing, not an abandoned park */
@@ -1933,6 +2167,7 @@ void sofia_push_on_fork_answered(struct sofia_pvt *master)
 			ao2_unlock(e);
 			if (appending) {
 				sofia_push_send_cancels(e, "answered_elsewhere", NULL);
+				sofia_push_answered_note(e, NULL);	/* for the devices no push can tell */
 			}
 		}
 		ao2_ref(e, -1);
@@ -2260,6 +2495,14 @@ static void sofia_push_resume_one(struct sofia_push_park *e, struct sofia_peer *
 	ast_mutex_unlock(&pvt->lock);
 	sofia_pvt_set_active_contact(pvt, c);	/* in-dialog routing + call accounting */
 
+	/* The call rings on this one binding, outside a fork: no later wake REGISTER gets a branch. The
+	 * other pushed devices are told when the outcome is known, with its reason: answered elsewhere if
+	 * this binding answers (sofia_push_guard_progress), else what the hangup says
+	 * (sofia_push_on_pvt_hangup). Telling them "answered elsewhere" now would hide a missed call.
+	 * SINGLE before the INVITE leaves, so its answer always finds the entry in that state. */
+	ao2_lock(e);
+	e->state = SOFIA_PUSH_SINGLE;
+	ao2_unlock(e);
 	rc = sofia_post_invite(pvt, owner, e->callid);	/* the SAME builder sofia_call uses; Call-ID = the push uuid */
 	ast_channel_unlock(owner);
 	if (rc) {
@@ -2270,15 +2513,7 @@ static void sofia_push_resume_one(struct sofia_push_park *e, struct sofia_peer *
 	ast_verb(2, "Sofia PUSH: resumed %s peer='%s' -> INVITE to the fresh binding after %lds parked\n",
 		e->callid, e->peername, (long) waited);
 	sofia_push_log_event(e->peername, "", e->callid, "resumed", "");
-	ao2_lock(e);
-	e->state = SOFIA_PUSH_DONE;
-	ao2_unlock(e);
-	/* The call went to this one binding; the entry closes, so no later wake REGISTER gets a
-	 * branch: the other pushed devices' cards lead nowhere. */
-	sofia_push_send_cancels(e, "answered_elsewhere", bound_inst);
-	if (sofia_push_parked) {
-		ao2_unlink(sofia_push_parked, e);
-	}
+	sofia_push_single_commit(e, pvt, bound_inst);
 	return;
 
 fail_call:
@@ -2315,8 +2550,15 @@ orphan:
 		ast_verb(2, "Sofia PUSH: resume of %s peer='%s' dropped - the in-flight leg progressed, old leg wins\n",
 			e->callid, e->peername);
 		sofia_push_log_event(e->peername, "", e->callid, "unparked", "");
-		sofia_push_send_cancels(e, "answered_elsewhere", a_inst);
-		goto done;
+		/* As in sofia_push_guard_progress: the entry waits for the outcome of that leg. */
+		ao2_lock(e);
+		e->state = SOFIA_PUSH_SINGLE;
+		ao2_unlock(e);
+		sofia_push_single_commit(e, pvt, a_inst);
+		if (c) {
+			ao2_ref(c, -1);
+		}
+		return;
 	}
 	ast_verb(2, "Sofia PUSH: resume of %s peer='%s' aborted - caller already gone\n",
 		e->callid, e->peername);
@@ -2818,6 +3060,8 @@ static void sofia_push_try_resume(struct sofia_peer *peer, const struct sofia_re
 		ao2_ref(pe, -1);
 	}
 	ao2_iterator_destroy(&it);
+	/* After the calls still waiting or ringing: a call of this account answered elsewhere a moment ago. */
+	sofia_push_answered_on_register(peer, update);
 }
 
 /* ---------- REGISTER capture (sofia_thread; peer->lock NOT held; sip may be NULL) ---------- */
@@ -3732,7 +3976,8 @@ static char *sofia_push_cli_show(struct ast_cli_entry *e, int cmd, struct ast_cl
 				const char *st;
 				ao2_lock(pe);
 				st = pe->state == SOFIA_PUSH_PARKED ? "PARKED"
-					: pe->state == SOFIA_PUSH_RESUMING ? "RESUMING" : "DONE";
+					: pe->state == SOFIA_PUSH_RESUMING ? "RESUMING"
+					: pe->state == SOFIA_PUSH_SINGLE ? "RINGING-ONE" : "DONE";
 				ast_cli(a->fd, "parked: %-20s %s %s age=%lds from=%s pushed=%d\n",
 					pe->peername, pe->callid, st,
 					(long) (now - pe->parked_at), pe->cid_num, pe->npushed);
@@ -3766,6 +4011,10 @@ int sofia_push_init(void)
 	sofia_push_parked = ao2_container_alloc(89, sofia_push_park_hash, sofia_push_park_cmp);
 	if (!sofia_push_parked) {
 		ast_log(LOG_WARNING, "Sofia PUSH: parked-call registry alloc failed - parking disabled (calls fail as today)\n");
+	}
+	sofia_push_answered = ao2_container_alloc(89, sofia_push_answered_hash, sofia_push_answered_cmp);
+	if (!sofia_push_answered) {
+		ast_log(LOG_WARNING, "Sofia PUSH: answered-calls registry alloc failed - a device that wakes after the answer is not told\n");
 	}
 	sofia_pushdb_tps = ast_taskprocessor_get("sofia/pushdb", TPS_REF_DEFAULT);
 	if (!sofia_pushdb_tps) {

@@ -10248,6 +10248,8 @@ static int sofia_hangup(struct ast_channel *ast)
 		int was_parked = pvt->push_parked;
 		int was_appending = pvt->push_appending;
 		int was_inflight = pvt->push_inflight;
+		int was_single = pvt->push_single;
+		pvt->push_single = 0;
 		pvt->push_parked = 0;
 		pvt->push_appending = 0;
 		pvt->push_inflight = 0;
@@ -10260,7 +10262,7 @@ static int sofia_hangup(struct ast_channel *ast)
 		 * (we still hold this pvt ref; the entry holds its own). appending = a multi-ring
 		 * fork resume left the entry live for late appends; reap it the same way. inflight =
 		 * the no-provisional guard parked the call with its INVITE on the wire. */
-		if (was_parked || was_appending || was_inflight) {
+		if (was_parked || was_appending || was_inflight || was_single) {
 			sofia_push_on_pvt_hangup(pvt, ae_reason != NULL);
 		}
 	}
@@ -19616,6 +19618,93 @@ static void sofia_send_unsolicited_mwi(struct sofia_peer *peer, const char *targ
 	ast_free(body);
 }
 
+/* "Answered elsewhere" for a device that a push woke too late: the call its push announced was answered on
+ * another device or destination before its REGISTER came, so it got no INVITE, and no push can tell it
+ * (a VoIP push must report a call). SIP tells it: an INVITE with the announced Call-ID to the binding of
+ * that REGISTER and, at once, its CANCEL with Reason: SIP;cause=200;text="Call completed elsewhere"
+ * (RFC 3326 sections 2 and 3.1), what a device that was ringing gets. The stack holds the CANCEL until the
+ * first provisional response (RFC 3261 section 9.1). The INVITE carries no SDP: no session is offered
+ * (RFC 3261 section 13.2.1 allows it; the offer would come in a 2xx, which sofia_event_callback ends with
+ * BYE). From and Contact say what the push said (cid_num / cid_name). No pvt and no channel: the handle
+ * carries SOFIA_PUSH_AE_HMAGIC and sofia_event_callback reaps it. sofia_thread only; no lock held. */
+void sofia_push_tell_answered_elsewhere(struct sofia_peer *peer, struct sofia_contact *c,
+	const char *exten, const char *callid, const char *cid_num, const char *cid_name)
+{
+	char url[256] = "", path_buf[1024] = "", route_buf[256] = "", sr_buf[1024] = "";
+	char to_buf[sizeof(url) + 2], proxy_url[128] = "";
+	char user_enc[160], name_clean[80], hostport[160], from_buf[400], contact_buf[340];
+	char mf_str[8];
+	struct sofia_mwi_local loc;
+	struct ast_sockaddr target;
+	nua_handle_t *nh;
+	int path_support, peer_gruu, port, i, n = 0;
+
+	if (!peer || !c || !sofia_nua || ast_strlen_zero(callid)) {
+		return;
+	}
+	ast_mutex_lock(&peer->lock);
+	path_support = peer->path_support;
+	sofia_format_outboundproxy(peer, route_buf, sizeof(route_buf));
+	if (peer->use_service_route && peer->registered) {
+		ast_copy_string(sr_buf, peer->service_route, sizeof(sr_buf));
+	}
+	peer_gruu = peer->gruu;
+	snprintf(mf_str, sizeof(mf_str), "%d", peer->maxforwards);
+	ast_mutex_unlock(&peer->lock);
+	sofia_build_contact_ruri(c, S_OR(exten, peer->name), url, sizeof(url), path_support, path_buf, sizeof(path_buf));
+	sofia_build_contact_proxy_url(peer, c, proxy_url, sizeof(proxy_url));
+	ao2_lock(c);
+	ast_sockaddr_copy(&target, &c->src_addr);
+	ao2_unlock(c);
+
+	/* Our address as that binding sees it, and the port a call's From and Contact carry (sofia_resolve_ourip). */
+	sofia_mwi_local_addr(url, &target, &loc);
+	port = sofia_cfg.bindport ? sofia_cfg.bindport : DEFAULT_SIP_PORT;
+	if (port != DEFAULT_SIP_PORT) {
+		snprintf(hostport, sizeof(hostport), "%s:%d", loc.host, port);
+	} else {
+		ast_copy_string(hostport, loc.host, sizeof(hostport));
+	}
+	sofia_uri_encode_user(S_OR(cid_num, "unknown"), user_enc, sizeof(user_enc));
+	for (i = 0; cid_name && cid_name[i] && n < (int) sizeof(name_clean) - 1; i++) {
+		if (cid_name[i] != '"' && cid_name[i] != '\\' && (unsigned char) cid_name[i] >= 0x20) {
+			name_clean[n++] = cid_name[i];	/* a quoted-string with nothing to escape (RFC 3261 section 25.1) */
+		}
+	}
+	name_clean[n] = '\0';
+	if (n) {
+		snprintf(from_buf, sizeof(from_buf), "\"%s\" <sip:%s@%s>", name_clean, user_enc, hostport);
+	} else {
+		snprintf(from_buf, sizeof(from_buf), "<sip:%s@%s>", user_enc, hostport);
+	}
+	snprintf(contact_buf, sizeof(contact_buf), "<sip:%s@%s>", user_enc, hostport);
+	snprintf(to_buf, sizeof(to_buf), "<%s>", url);
+
+	nh = nua_handle(sofia_nua, SOFIA_PUSH_AE_HMAGIC,
+		NUTAG_URL(url),
+		SIPTAG_TO_STR(to_buf),
+		TAG_IF(route_buf[0], NUTAG_INITIAL_ROUTE_STR(route_buf)),
+		TAG_IF(sr_buf[0], NUTAG_INITIAL_ROUTE_STR(sr_buf)),
+		TAG_IF(path_buf[0], NUTAG_INITIAL_ROUTE_STR(path_buf)),
+		TAG_IF(peer_gruu, NUTAG_SUPPORTED("gruu")),
+		TAG_END());	/* the routing of sofia_push_resume_one */
+	if (!nh) {
+		ast_log(LOG_WARNING, "Sofia PUSH: %s peer='%s' - no handle to tell a late device the call was answered elsewhere\n",
+			callid, peer->name);
+		return;
+	}
+	nua_invite(nh,
+		SIPTAG_FROM_STR(from_buf),
+		SIPTAG_CONTACT_STR(contact_buf),
+		SIPTAG_CALL_ID_STR(callid),	/* the uuid the push announced: the device matches its card by it */
+		TAG_IF(proxy_url[0], NUTAG_PROXY(proxy_url)),
+		SIPTAG_MAX_FORWARDS_STR(mf_str),
+		TAG_END());
+	nua_cancel(nh,
+		SIPTAG_REASON_STR(SOFIA_REASON_ANSWERED_ELSEWHERE),
+		TAG_END());
+}
+
 /* Target URI for an unsolicited NOTIFY to ONE registered contact: the contact's learned transport
  * source when known (the only address a NAT device or a WebSocket client is reachable at), else the
  * Contact host:port, always with the contact's own ;transport=. Path (RFC 3327) copied out when the
@@ -22543,6 +22632,7 @@ static struct sofia_pvt *sofia_pvt_ref_if_linked(nua_hmagic_t *hmagic)
  * out-of-dialog NOTIFY handle by pointer equality. NON-const so the nua_hmagic_t* cast
  * does not discard a qualifier. */
 char sofia_sipnotify_sentinel;
+char sofia_push_ae_sentinel;
 
 static void sofia_event_callback(nua_event_t event, int status, char const *phrase,
 		nua_t *nua, nua_magic_t *magic,
@@ -22568,6 +22658,21 @@ static void sofia_event_callback(nua_event_t event, int status, char const *phra
 				ast_verbose("Sofia SIPnotify: NOTIFY final response %d %s — destroying one-shot handle\n",
 					status, phrase);
 			}
+			nua_handle_destroy(nh);
+		}
+		return;
+	}
+
+	/* "Answered elsewhere" told by SIP (sofia_push_tell_answered_elsewhere): the handle of an INVITE that
+	 * was CANCELled at once. Its final response ends it (the stack ACKs a non-2xx itself). A 2xx that
+	 * crossed the CANCEL (the user answered at that instant) is a call nobody is on: the stack ACKs it
+	 * and it is ended with BYE (RFC 3261 section 9.1), the handle going with the BYE's response. */
+	if (hmagic == SOFIA_PUSH_AE_HMAGIC) {
+		if (event == nua_r_invite && status >= 300) {
+			nua_handle_destroy(nh);
+		} else if (event == nua_r_invite && status >= 200) {
+			nua_bye(nh, TAG_END());
+		} else if (event == nua_r_bye && status >= 200) {
 			nua_handle_destroy(nh);
 		}
 		return;

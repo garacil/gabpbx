@@ -96,7 +96,7 @@ int sofia_push_assist_wake(struct sofia_pvt *pvt, struct ast_channel *ast, struc
  * push_wait timer (+ sender jobs in a later stage). 0 = call parked (in progress); -1 =
  * fail-closed to today's failure (never park without an armed timer). */
 int sofia_push_park_and_notify(struct sofia_pvt *pvt, struct ast_channel *ast);
-/* Hangup notification for a pvt whose push_parked, push_appending or push_inflight flag was set
+/* Hangup notification for a pvt whose push_parked, push_appending, push_inflight or push_single flag was set
  * (called from sofia_hangup AFTER pvt->lock is released, before the final unref): terminal-CAS + timer cancel, and the
  * call_cancel push to the pushed devices that never got the INVITE (answered_elsewhere = the
  * leg ended because another destination of the Dial answered). */
@@ -104,6 +104,12 @@ void sofia_push_on_pvt_hangup(struct sofia_pvt *pvt, int answered_elsewhere);
 /* A fork branch of a push-resumed (or push-assisted) master answered (sofia_thread, no locks
  * held): call_cancel to the pushed devices that never joined the fork. */
 void sofia_push_on_fork_answered(struct sofia_pvt *master);
+/* Tell one binding that the call a push announced to its device was answered elsewhere: an INVITE with
+ * the announced Call-ID and, at once, its CANCEL with Reason: SIP;cause=200 (RFC 3261 section 9.1,
+ * RFC 3326 section 3.1). For a device that woke up after the call was answered and that no push can
+ * tell (chan_sofia.c; sofia_thread only). */
+void sofia_push_tell_answered_elsewhere(struct sofia_peer *peer, struct sofia_contact *c,
+	const char *exten, const char *callid, const char *cid_num, const char *cid_name);
 /* P2 no-provisional guard (sofia_push.c). Arm after the single-contact nua_invite (PBX
  * thread, channel lock held, no pvt/peer lock); progress on ANY >=100 response (sofia_thread)
  * disarms it and unparks a pending inflight entry; cancel from hangup/destructor. */
@@ -416,6 +422,9 @@ void sofia_uri_append_transport(char *url, size_t len, const char *transport);
 const char *sofia_transport_name(int transport);
 void sofia_qualify_peer(struct sofia_peer *peer);
 #define SOFIA_SIPNOTIFY_HMAGIC ((nua_hmagic_t *)&sofia_sipnotify_sentinel)
+/* The handle of an INVITE + CANCEL sent by sofia_push_tell_answered_elsewhere: no pvt, no channel. */
+extern char sofia_push_ae_sentinel;
+#define SOFIA_PUSH_AE_HMAGIC ((nua_hmagic_t *)&sofia_push_ae_sentinel)
 
 /*! \brief Outbound MWI SUBSCRIBE (a watcher), in sofia_subscribe.c. The sofia_mwisub object +
  * the SOFIA_MWISUB_HMAGIC sentinel are private to that .c. ALL nua_* run on sofia_thread. */
@@ -942,6 +951,7 @@ struct sofia_pvt {
 					 * unregistered routes to its defaultip= (chan_sip create_addr_from_peer -> defaddr) */
 	int push_appending;		/* multi-ring fork resume posted; the parked-registry entry stays live for LATE APPENDS until answer/hangup - the hangup hook must run even though push_parked already dropped to 0 */
 	int push_inflight;		/* P2: the no-provisional guard parked this pvt with its INVITE on the wire; the hangup hook reaps that entry too */
+	int push_single;		/* the pushed call went to ONE binding outside a fork and its entry waits for the outcome (answer or hangup) to tell the other pushed devices: the hangup hook reaps that entry too */
 	char sip_callid[64];
 	char dialog_callid[256];	/* the SIP Call-ID of this call's dialog, once seen (sofia_thread): a SUBSCRIBE reusing it is refused */
 	/* P2 no-provisional guard: armed after the single-contact INVITE to a tokened peer on a
