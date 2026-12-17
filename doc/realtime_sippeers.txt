@@ -61,7 +61,7 @@ CREATE TABLE sippeers (
     dtmfmode VARCHAR(20) DEFAULT 'rfc2833',     -- rfc2833, info, inband, auto
     directmedia VARCHAR(10) DEFAULT 'yes',      -- Allow direct RTP between endpoints
     insecure VARCHAR(40) DEFAULT '',             -- port, invite, port,invite
-    busy_on_active VARCHAR(10) DEFAULT 'no',    -- yes/no: reject new calls with 486 when any device is in a call
+    busy_on_busy INTEGER DEFAULT 0,              -- 1/0 (or yes/no): reject new calls with 486 when any device is in a call
     max_contacts INTEGER DEFAULT 6,              -- Max simultaneous registered devices per peer; range [1, 6]
     callgroup VARCHAR(80) DEFAULT '',            -- Call group bitmask; range syntax e.g. "1,3-5"
     pickupgroup VARCHAR(80) DEFAULT '',          -- Pickup group bitmask; *8 picks up calls in matching group(s)
@@ -173,9 +173,10 @@ Behavior
 Migration
 =========
 
-To add the busy_on_active and max_contacts columns to an existing sippeers table:
+To add the busy_on_busy and max_contacts columns to an existing sippeers table
+(busy_on_busy was named busy_on_active before 1.9.41; that name is still read the same):
 
-ALTER TABLE sippeers ADD COLUMN busy_on_active VARCHAR(10) DEFAULT 'no';
+ALTER TABLE sippeers ADD COLUMN busy_on_busy INTEGER DEFAULT 0;
 ALTER TABLE sippeers ADD COLUMN max_contacts INTEGER DEFAULT 6;
 
 To add the callgroup and pickupgroup columns (*8 call pickup):

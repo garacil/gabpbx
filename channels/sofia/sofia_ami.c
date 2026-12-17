@@ -465,7 +465,7 @@ int manager_sofia_show_peer(struct mansession *s, const struct message *m)
 	ast_str_append(&buf, 0, "QualifyFreq: %d ms\r\n", peer->qualifyfreq * 1000);
 	ast_str_append(&buf, 0, "Parkinglot: \r\n");
 	/* chan_sofia-only fields (T21/T22/T37) */
-	ast_str_append(&buf, 0, "BusyOnActive: %s\r\n", peer->busy_on_active ? "Y" : "N");
+	ast_str_append(&buf, 0, "BusyOnBusy: %s\r\n", peer->busy_on_busy ? "Y" : "N");
 	ast_str_append(&buf, 0, "MaxContacts: %d\r\n", peer->max_contacts);
 	ast_str_append(&buf, 0, "QualifyTimeout: %d\r\n", peer->qualifytimeout);
 	ast_str_append(&buf, 0, "LastMs: %d\r\n", peer->lastms);

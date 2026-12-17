@@ -137,7 +137,7 @@ sippeers (always populated):
 - Network policy: host, port, transport, nat, permit, deny
 - Dialplan: context, callerid, regexten, fromuser, fromdomain
 - Codecs: disallow, allow
-- Features: dtmfmode, directmedia, busy_on_active, max_contacts, callgroup,
+- Features: dtmfmode, directmedia, busy_on_busy, max_contacts, callgroup,
   pickupgroup, encryption, mailbox, outboundproxy, callingpres, sendrpid, trustrpid
 
 sipregs (only when configured; otherwise these fields live in sippeers):

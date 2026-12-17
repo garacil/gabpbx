@@ -366,8 +366,8 @@
 					<enum name="busylevel">
 						<para>Configured call level for signalling busy.</para>
 					</enum>
-					<enum name="busy_on_active">
-						<para><literal>1</literal> when the peer has busy_on_active=yes, else <literal>0</literal>.</para>
+					<enum name="busy_on_busy">
+						<para><literal>1</literal> when the peer has busy_on_busy=yes, else <literal>0</literal>.</para>
 					</enum>
 					<enum name="curcalls">
 						<para>Current amount of calls, over all its registrations.</para>
@@ -2547,7 +2547,7 @@ static int sofia_fork_pick_winner(struct sofia_fork *fork, struct sofia_pvt *chi
 	 * REGISTER added the second and pushed us onto the fork path). sofia_pvt_set_active_contact
 	 * short-circuits when already-set, so without clearing first the winner's contact
 	 * is dropped and the in-dialog BYE/ACK (sofia_pvt_build_nat_target_url reads
-	 * pvt->active_contact) + per-contact active_calls/busy_on_active accounting stay
+	 * pvt->active_contact) + per-contact active_calls/busy_on_busy accounting stay
 	 * charged to the wrong (stale) contact — a NAT/WSS peer then never gets the BYE
 	 * (zombie leg until RTP timeout). REPLACE: clear the stale one (decrements its
 	 * active_calls) so the winner's set takes. Under master->lock; the clear/set only
@@ -4850,7 +4850,7 @@ static void sofia_peer_set_defaults(struct sofia_peer *peer)
 	peer->dtmfmode = SOFIA_DTMF_RFC2833;
 	peer->directmedia = 0;
 	peer->nat = sofia_cfg.default_nat;	/* inherit [general] nat (chan_sip parity); per-peer nat= overrides after */
-	peer->busy_on_active = sofia_cfg.busy_on_active;
+	peer->busy_on_busy = sofia_cfg.busy_on_busy;
 	peer->max_contacts = sofia_cfg.max_contacts ? sofia_cfg.max_contacts : 6;
 	peer->encryption = 0;
 	peer->webrtc = sofia_cfg.webrtc;	/* inherit [general] webrtc (the ENABLE); per-peer webrtc= overrides. The media profile is chosen by the target transport, not this flag - sofia_offer_effective_webrtc */
@@ -5661,8 +5661,11 @@ static void sofia_apply_peer_variables(struct sofia_peer *peer, struct ast_varia
 				|| !strcasecmp(v->name, "canreinvite")) {
 			/* canreinvite= = directmedia= alias (legacy-config compat). */
 			peer->directmedia = sofia_parse_directmedia(v->value);
-		} else if (!strcasecmp(v->name, "busy_on_active")) {
-			peer->busy_on_active = ast_true(v->value);
+		} else if (!strcasecmp(v->name, "busy_on_busy")
+				|| !strcasecmp(v->name, "busy_on_active")) {
+			/* busy_on_busy: the name of the column that the realtime table already has (integer 0/1);
+			 * busy_on_active is the old name of this key, read the same. */
+			peer->busy_on_busy = ast_true(v->value);
 		} else if (!strcasecmp(v->name, "max_contacts")) {
 			peer->max_contacts = sofia_clamp_max_contacts(atoi(v->value), peer->name);
 		} else if (!strcasecmp(v->name, "encryption")) {
@@ -9708,8 +9711,8 @@ static int sofia_call(struct ast_channel *ast, char *dest, int timeout)
 	 * dialing its own extension) the caller's own binding is inherently "active" (it is
 	 * placing this very call) — excluding it (by src / +sip.instance, same signal as the
 	 * ring exclusion) so autollamada never returns BUSY on account of the caller itself;
-	 * a DIFFERENT device in a call still trips busy_on_active as intended. */
-	if (pvt->peer && pvt->peer->busy_on_active && pvt->peer->contacts) {
+	 * a DIFFERENT device in a call still trips busy_on_busy as intended. */
+	if (pvt->peer && pvt->peer->busy_on_busy && pvt->peer->contacts) {
 		int any_busy = 0;
 		struct ao2_iterator ci = ao2_iterator_init(pvt->peer->contacts, 0);
 		struct sofia_contact *c;
@@ -9719,7 +9722,10 @@ static int sofia_call(struct ast_channel *ast, char *dest, int timeout)
 			ao2_lock(c);
 			ast_sockaddr_copy(&c_src, &c->src_addr);
 			ast_copy_string(c_inst, c->instance_id, sizeof(c_inst));
-			if (c->active_calls > 0
+			/* This very call is already counted on its contact when sofia_request_call picked the
+			 * single live contact up front (sofia_pvt_set_active_contact): it is not a call in
+			 * progress, so it does not count here. */
+			if (c->active_calls - (c == pvt->active_contact ? 1 : 0) > 0
 					&& !(pvt->fork_exclude_valid && sofia_selfcall_contact_excluded(&c_src, c_inst,
 						&pvt->fork_exclude_src, pvt->push_exclude_instance))) {
 				any_busy = 1;
@@ -9732,8 +9738,11 @@ static int sofia_call(struct ast_channel *ast, char *dest, int timeout)
 		}
 		ao2_iterator_destroy(&ci);
 		if (any_busy) {
-			ast_verbose("Sofia: busy_on_active — peer '%s' has active call(s), rejecting new call\n",
+			ast_verbose("Sofia: busy_on_busy — peer '%s' has active call(s), rejecting new call\n",
 				S_OR(pvt->peername, "unknown"));
+			/* The cause app_dial hands to the caller on BUSY (in->hangupcause = c->hangupcause): 17,
+			 * so the caller gets 486 Busy Here, as the call-limit busy above. Left at 0 it got 603. */
+			ast->hangupcause = AST_CAUSE_USER_BUSY;
 			ast_queue_control(ast, AST_CONTROL_BUSY);
 			return 0;
 		}
@@ -13736,8 +13745,8 @@ static int func_sofia_sippeer(struct ast_channel *chan, const char *cmd,
 			ao2_iterator_destroy(&iter);
 		}
 		snprintf(buf, len, "%d", total);
-	} else if (!strcasecmp(colname, "busy_on_active")) {
-		snprintf(buf, len, "%d", peer->busy_on_active ? 1 : 0);
+	} else if (!strcasecmp(colname, "busy_on_busy") || !strcasecmp(colname, "busy_on_active")) {
+		snprintf(buf, len, "%d", peer->busy_on_busy ? 1 : 0);
 	} else if (!strcasecmp(colname, "max_contacts")) {
 		snprintf(buf, len, "%d", peer->max_contacts);
 	} else if (!strcasecmp(colname, "qualifyfreq")) {
@@ -25854,8 +25863,9 @@ static void sofia_parse_general_config(struct ast_config *cfg)
 			ast_debug(1, "Sofia: Setting SIP channel User-Agent to %s\n", sofia_cfg.useragent);
 		} else if (!strcasecmp(v->name, "allowguest")) {
 			sofia_cfg.allowguest = ast_true(v->value);
-		} else if (!strcasecmp(v->name, "busy_on_active")) {
-			sofia_cfg.busy_on_active = ast_true(v->value);
+		} else if (!strcasecmp(v->name, "busy_on_busy")
+				|| !strcasecmp(v->name, "busy_on_active")) {	/* busy_on_active: old name */
+			sofia_cfg.busy_on_busy = ast_true(v->value);
 		} else if (!strcasecmp(v->name, "nat")) {
 			/* [general] nat default inherited by peers without their own nat= (chan_sip parity).
 			 * force_rport is SIP-response routing only (RFC 3581); media symmetric is comedia-only. */
@@ -26849,8 +26859,11 @@ static void sofia_parse_peer_config(const char *cat, struct ast_config *cfg)
 				|| !strcasecmp(v->name, "canreinvite")) {
 			/* canreinvite = legacy alias for directmedia. */
 			peer->directmedia = sofia_parse_directmedia(v->value);
-		} else if (!strcasecmp(v->name, "busy_on_active")) {
-			peer->busy_on_active = ast_true(v->value);
+		} else if (!strcasecmp(v->name, "busy_on_busy")
+				|| !strcasecmp(v->name, "busy_on_active")) {
+			/* busy_on_busy: the name of the column that the realtime table already has (integer 0/1);
+			 * busy_on_active is the old name of this key, read the same. */
+			peer->busy_on_busy = ast_true(v->value);
 		} else if (!strcasecmp(v->name, "max_contacts")) {
 			peer->max_contacts = sofia_clamp_max_contacts(atoi(v->value), peer->name);
 		} else if (!strcasecmp(v->name, "encryption")) {
@@ -27462,7 +27475,7 @@ static int sofia_apply_config(struct ast_config *cfg)
 	sofia_cfg.publish_password[0] = '\0';
 	sofia_cfg.publish_format = SOFIA_SUB_DIALOG_INFO;
 	sofia_cfg.publish_transport[0] = '\0';	/* empty -> udp at use (no-op append), so existing configs stay byte-identical */
-	sofia_cfg.busy_on_active = 0;
+	sofia_cfg.busy_on_busy = 0;
 	sofia_cfg.default_nat = SOFIA_NAT_FORCE_RPORT;	/* [general] nat default; force_rport = chan_sip parity, preserves behavior when [general] nat is unset */
 	sofia_cfg.max_contacts = 6;
 	sofia_cfg.encryption = 0;

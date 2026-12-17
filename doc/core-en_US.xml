@@ -908,8 +908,8 @@
 					<enum name="busylevel">
 						<para>Configured call level for signalling busy.</para>
 					</enum>
-					<enum name="busy_on_active">
-						<para><literal>1</literal> when the peer has busy_on_active=yes, else <literal>0</literal>.</para>
+					<enum name="busy_on_busy">
+						<para><literal>1</literal> when the peer has busy_on_busy=yes, else <literal>0</literal>.</para>
 					</enum>
 					<enum name="curcalls">
 						<para>Current amount of calls, over all its registrations.</para>

@@ -616,10 +616,11 @@ srvlookup=yes
 ;qualifytimeout=3
 
 ;
-; Busy-on-active: reject new calls with 486 Busy Here when any device on
-; this account is already in a call. Default: no.
+; Busy-on-busy: reject new calls with 486 Busy Here when any device on
+; this account is already in a call. Default: no. Values yes/no or 1/0.
+; (busy_on_active, its old name, is read the same.)
 ;
-;busy_on_active = no
+;busy_on_busy = no
 ;
 ; Max simultaneous registered devices per peer.
 ; Range [1, 6], default 6, hard ceiling 6.
@@ -3381,7 +3382,7 @@ session-refresher  = uac       ; auto (sofia-sip nua_any_refresher) / uac (we re
 ;dtmfmode=rfc2833            ; rfc2833 / info / shortinfo / inband / auto (inband uses core tones; shortinfo = SIP INFO with Content-Type application/dtmf, numeric body — chan_sip parity)
 ;directmedia=no              ; allow direct media re-INVITE (default: no — chan_sip migration safe). Accepts yes/no plus the chan_sip keywords update/nonat/outgoing (all map to enable; chan_sofia has no sub-mode). Alias 'canreinvite' accepted per chan_sip drop-in compat (chan_sip.c:28177 verbatim dual-acceptance).
 ;canreinvite=no              ; legacy chan_sip alias for directmedia (alias-acceptance ship); identical effect
-;busy_on_active=no           ; per-peer override of [general]
+;busy_on_busy=no             ; per-peer override of [general]
 ;max_contacts=6              ; per-peer override of [general]; range [1, 6]
 ;callgroup=1                 ; call group(s) this peer belongs to; syntax: "1", "1,3", "1-3,5"
 ;pickupgroup=1               ; call groups this peer can pick up via *8; same syntax
@@ -3564,8 +3565,9 @@ session-refresher  = uac       ; auto (sofia-sip nua_any_refresher) / uac (we re
 ; qualifytimeout - qualify timeout in seconds (default: 3)
 ;
 ; --- Multi-device ---
-; busy_on_active - yes/no: reject new calls with 486 Busy Here when any
-;                  device on this account is already in a call (default: no)
+; busy_on_busy   - yes/no (or 1/0): reject new calls with 486 Busy Here when any
+;                  device on this account is already in a call (default: no;
+;                  busy_on_active, its old name, is read the same)
 ; max_contacts   - max simultaneous registered devices per peer;
 ;                  range [1, 6], default 6, hard ceiling 6
 ; encryption     - yes/no: SDES-SRTP per RFC 4568 (default: no);

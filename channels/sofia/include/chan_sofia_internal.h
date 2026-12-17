@@ -1128,7 +1128,7 @@ struct sofia_peer {
 	int nat;
 	int dtmfmode;
 	int directmedia;
-	int busy_on_active;
+	int busy_on_busy;
 	int max_contacts;
 	int encryption;                 /* SDES-SRTP per-peer toggle (0/1); default off; encryption=yes enables */
 	int webrtc;                     /* WebRTC per-peer toggle (0/1): the ENABLE/permission for DTLS-SRTP + ICE-lite + rtcp-mux; default off; webrtc=yes enables. The actual media profile is decided by the target's physical transport (sofia_offer_effective_webrtc), so webrtc=yes never forces DTLS onto a non-ws/wss target. */
@@ -1380,7 +1380,7 @@ struct sofia_config {
 	int tcp_keepalive_ms;     /* tcp_keepalive (cfg seconds, stored ms); 0=OFF. App-level CRLF keepalive (TPTAG_KEEPALIVE) holds NAT binding on idle connection-oriented transports. TCP-only (TLS/WS vtables ignore it). */
 	int tcp_pingpong_ms;      /* tcp_pingpong (cfg seconds, stored ms); 0=OFF. TPTAG_PINGPONG — connection treated dead if no pong after a keepalive ping. Opt-in (aggressive value can tear down a slow-but-alive link). */
 	int allowguest;
-	int busy_on_active;
+	int busy_on_busy;
 	/* [general] nat= default inherited by peers that have no explicit nat= line (SOFIA_NAT_* bitmask).
 	 * chan_sip parity: default force_rport. Previously peers hard-defaulted to force_rport ignoring
 	 * [general] nat, so [general] nat=no never took effect. */

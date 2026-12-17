@@ -428,7 +428,7 @@ char *sofia_cli_show_peer(struct ast_cli_entry *e, int cmd, struct ast_cli_args 
 	sofia_cli_peer_line(&buf, "Max call BR", "%d kbps", peer->maxcallbitrate);
 
 	sofia_cli_peer_section(&buf, "Limits and features");
-	sofia_cli_peer_line(&buf, "Busy on active", "%s", AST_CLI_YESNO(peer->busy_on_active));
+	sofia_cli_peer_line(&buf, "Busy on busy", "%s", AST_CLI_YESNO(peer->busy_on_busy));
 	sofia_cli_peer_line(&buf, "Max contacts", "%d (used: %d)", peer->max_contacts, contacts_used);
 	sofia_cli_peer_line(&buf, "Transfer mode", "%s", sofia_transfer_mode_str(peer->allowtransfer));
 	sofia_cli_peer_line(&buf, "Lock user-agent", "%s", AST_CLI_YESNO(peer->lockuseragent));
