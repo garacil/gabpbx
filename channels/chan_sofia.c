@@ -3673,6 +3673,37 @@ static void sofia_stack_rejected_invite(struct sofia_pvt *pvt, int status, const
 	ast_channel_unref(owner);
 }
 
+/* The stack reports that the session of an unanswered inbound INVITE is over because a final error response went
+ * out (nua_i_state, callstate terminated, status >= 300: nua_server.c nua_base_server_report removes the session
+ * usage when the response to an initial INVITE is >= 300; RFC 3261 §15). Whatever sent it, the channel has nothing
+ * left to wait for. sofia_indicate already hangs up after its own 486/503/484/404; this ends any channel still alive
+ * after such a response, as chan_pjsip does when the INVITE session is disconnected (session_end ->
+ * ast_queue_hangup_with_cause) and FreeSWITCH on nua_callstate_terminated (sofia.c). Not for an answered channel
+ * (sofia_stack_ended_session), an outgoing leg, nor one already let go or being hung up. */
+static void sofia_stack_invite_final_ends_call(struct sofia_pvt *pvt, int status, const char *phrase)
+{
+	struct ast_channel *owner;
+	int cause = sofia_reason_status2cause(status);
+
+	ast_mutex_lock(&pvt->lock);
+	owner = (pvt->alreadygone || pvt->outgoing) ? NULL : pvt->owner;
+	if (!owner || owner->_state == AST_STATE_UP) {
+		ast_mutex_unlock(&pvt->lock);
+		return;
+	}
+	pvt->uas_final_sent = 1;	/* the final response is out: sofia_hangup must not send another */
+	ast_channel_ref(owner);
+	ast_mutex_unlock(&pvt->lock);
+	if (ast_check_hangup_locked(owner)) {
+		ast_channel_unref(owner);	/* already ending (sofia_indicate after its own final response) */
+		return;
+	}
+	ast_log(LOG_NOTICE, "Sofia: the INVITE on '%s' was answered %d (%s) and the channel was still up — hanging it up\n",
+		pvt->callid ? pvt->callid : "(no-callid)", status, phrase ? phrase : "");
+	ast_queue_hangup_with_cause(owner, cause ? cause : AST_CAUSE_NORMAL_CLEARING);
+	ast_channel_unref(owner);
+}
+
 /* Safety-net timer for REFER transferer-leg BYE deferral. After we send the
  * terminal NOTIFY 200 OK for a transfer, sofia_hangup leaves the SIP dialog
  * alive so the transferer's UA can BYE per RFC 5589 §6.1. If no BYE arrives
@@ -10042,6 +10073,23 @@ static void sofia_mark_uas_final_sent(struct sofia_pvt *pvt)
 	ast_mutex_unlock(&pvt->lock);
 }
 
+/* sofia_indicate answered the unanswered inbound INVITE with a final error response (486, 503, 484 or 404). That
+ * response ends the call (RFC 3261 §15: a non-2xx final to an initial INVITE terminates all sessions and dialogs;
+ * the stack ends the session as it sends it, nua_server.c nua_base_server_report), and nothing will come from the
+ * network to end the channel. Busy() and Congestion() with no argument wait until the channel is hung up
+ * (main/pbx.c wait_for_hangup), so the channel stayed in the dialplan for good. End it here, as chan_sip does after
+ * the same responses (ast_softhangup_nolock with AST_SOFTHANGUP_DEV). The cause, when none is set yet, is the
+ * status's (486 = 17, 503 = 34), as newer cores set it in Busy()/Congestion(). Called with the channel locked
+ * (ast_indicate). */
+static void sofia_indicate_final_ends_call(struct ast_channel *ast, struct sofia_pvt *pvt, int status)
+{
+	sofia_mark_uas_final_sent(pvt);
+	if (!ast->hangupcause) {
+		ast->hangupcause = sofia_reason_status2cause(status);
+	}
+	ast_softhangup_nolock(ast, AST_SOFTHANGUP_DEV);
+}
+
 /* Map an Asterisk hangup cause to the SIP failure status a UAS uses to reject an
  * unanswered inbound INVITE (chan_sip hangup_cause2sip parity). Returns the SIP
  * status code, or 0 when the cause has no SIP mapping — the caller then falls back
@@ -10678,7 +10726,7 @@ static int sofia_indicate(struct ast_channel *ast, int condition, const void *da
 			int hr = sofia_cfg.use_q850_reason && sofia_reason_build_for_status(486, rb, sizeof(rb));
 			nua_respond(pvt->nh, SIP_486_BUSY_HERE, TAG_IF(hr, SIPTAG_REASON_STR(rb)), TAG_END());
 		}
-		sofia_mark_uas_final_sent(pvt);
+		sofia_indicate_final_ends_call(ast, pvt, 486);
 		break;
 	case AST_CONTROL_INCOMPLETE:
 		/* allowoverlap, pre-UP only: YES → 484; DTMF → wait (no-op); NO/default → 404. */
@@ -10691,7 +10739,7 @@ static int sofia_indicate(struct ast_channel *ast, int condition, const void *da
 					int hr = sofia_cfg.use_q850_reason && sofia_reason_build_for_status(484, rb, sizeof(rb));
 					nua_respond(pvt->nh, SIP_484_ADDRESS_INCOMPLETE, TAG_IF(hr, SIPTAG_REASON_STR(rb)), TAG_END());
 				}
-				sofia_mark_uas_final_sent(pvt);
+				sofia_indicate_final_ends_call(ast, pvt, 484);
 				break;
 			case SOFIA_OVERLAP_DTMF:
 				/* wait for inband DTMF digits. */
@@ -10702,7 +10750,7 @@ static int sofia_indicate(struct ast_channel *ast, int condition, const void *da
 					int hr = sofia_cfg.use_q850_reason && sofia_reason_build_for_status(404, rb, sizeof(rb));
 					nua_respond(pvt->nh, SIP_404_NOT_FOUND, TAG_IF(hr, SIPTAG_REASON_STR(rb)), TAG_END());
 				}
-				sofia_mark_uas_final_sent(pvt);
+				sofia_indicate_final_ends_call(ast, pvt, 404);
 				break;
 			}
 		}
@@ -10717,7 +10765,7 @@ static int sofia_indicate(struct ast_channel *ast, int condition, const void *da
 			int hr = sofia_cfg.use_q850_reason && sofia_reason_build_for_status(503, rb, sizeof(rb));
 			nua_respond(pvt->nh, SIP_503_SERVICE_UNAVAILABLE, TAG_IF(hr, SIPTAG_REASON_STR(rb)), TAG_END());
 		}
-		sofia_mark_uas_final_sent(pvt);
+		sofia_indicate_final_ends_call(ast, pvt, 503);
 		break;
 	case AST_CONTROL_PROGRESS:
 		/* No 183 into a confirmed dialog (RFC 3261 17.2.1); the core has no tone for PROGRESS, so -1 is
@@ -24449,9 +24497,11 @@ static void sofia_event_callback(nua_event_t event, int status, char const *phra
 			tl_gets(tags, NUTAG_CALLSTATE_REF(callstate), TAG_END());
 			if (callstate == nua_callstate_terminated && status == 504) {
 				/* The stack's own 504 to our inbound INVITE: a reliable provisional was never PRACKed
-				 * (process_timeout). Only 504: every other final to an inbound INVITE is ours and is
-				 * recorded by its sender (sofia_mark_uas_final_sent). */
+				 * (process_timeout). */
 				sofia_stack_rejected_invite(pvt, status, phrase ? phrase : "Gateway Time-out");
+			} else if (callstate == nua_callstate_terminated && status >= 300) {
+				/* Any other final error response to the inbound INVITE: the session is over. */
+				sofia_stack_invite_final_ends_call(pvt, status, phrase);
 			} else if (callstate == nua_callstate_terminating) {
 				int st = status >= 300 ? status
 					: (phrase && !strcmp(phrase, "ACK Timeout")) ? 408
