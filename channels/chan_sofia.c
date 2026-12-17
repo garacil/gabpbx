@@ -22666,12 +22666,14 @@ static void sofia_event_callback(nua_event_t event, int status, char const *phra
 	/* "Answered elsewhere" told by SIP (sofia_push_tell_answered_elsewhere): the handle of an INVITE that
 	 * was CANCELled at once. Its final response ends it (the stack ACKs a non-2xx itself). A 2xx that
 	 * crossed the CANCEL (the user answered at that instant) is a call nobody is on: the stack ACKs it
-	 * and it is ended with BYE (RFC 3261 section 9.1), the handle going with the BYE's response. */
+	 * and it is ended with BYE (RFC 3261 section 9.1), which says why as the CANCEL did (RFC 3326
+	 * section 2: the Reason header in any request within a dialog), the handle going with the BYE's
+	 * response. */
 	if (hmagic == SOFIA_PUSH_AE_HMAGIC) {
 		if (event == nua_r_invite && status >= 300) {
 			nua_handle_destroy(nh);
 		} else if (event == nua_r_invite && status >= 200) {
-			nua_bye(nh, TAG_END());
+			nua_bye(nh, SIPTAG_REASON_STR(SOFIA_REASON_ANSWERED_ELSEWHERE), TAG_END());
 		} else if (event == nua_r_bye && status >= 200) {
 			nua_handle_destroy(nh);
 		}
