@@ -7,7 +7,7 @@ Website: **<https://gabpbx.org/>** · en español: **<https://gabpbx.org/es/>** 
 [Releases](https://github.com/garacil/gabpbx/releases) · [Wiki](https://github.com/garacil/gabpbx/wiki) ·
 [Changes](CHANGES)
 
-## GABPBX 1.9.40 — the star is `chan_sofia`
+## GABPBX 1.9.41 — the star is `chan_sofia`
 
 GABPBX keeps the Asterisk architecture as it is: modules, the PBX core, the dialplan, the AMI and the realtime engines
 (`extconfig.conf`, `sippeers`, `sipregs`). Its new work is in the SIP channel: **`chan_sofia`**, a SIP channel driver
@@ -59,8 +59,8 @@ Each one is built and tested in its own distribution and carries its own build o
 
 The usual Asterisk workflow (`./configure && make && make install`), plus what `chan_sofia` needs:
 
-- **Sofia-SIP 2.1.1**, built from source into `/usr/local` **before** GABPBX (it is not the distribution's package):
-  tag `v2.1.1` of [garacil/sofia-sip](https://github.com/garacil/sofia-sip);
+- **Sofia-SIP 2.1.2**, built from source into `/usr/local` **before** GABPBX (it is not the distribution's package):
+  tag `v2.1.2` of [garacil/sofia-sip](https://github.com/garacil/sofia-sip);
 - `libssl-dev`, `libsrtp2-dev`, `libopus-dev`, `libogg-dev`; optional: `libusrsctp-dev` (WebRTC DataChannels),
   `libpq-dev` (PostgreSQL realtime and CDR);
 - the Asterisk ones: `build-essential pkg-config libedit-dev libjansson-dev libxml2-dev libsqlite3-dev uuid-dev
@@ -69,7 +69,7 @@ The usual Asterisk workflow (`./configure && make && make install`), plus what `
 ```sh
 # 1) Sofia-SIP into /usr/local
 git clone https://github.com/garacil/sofia-sip.git && cd sofia-sip
-git checkout v2.1.1
+git checkout v2.1.2
 ./autogen.sh
 ./configure --prefix=/usr/local && make && sudo make install && sudo ldconfig
 

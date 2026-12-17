@@ -1,3 +1,61 @@
+## 1.9.41 — `busy_on_busy` works, and a phone woken by push after the answer is told «answered elsewhere»
+
+`chan_sofia.so`, `res_config_pgsql.so`, `cdr_manager.so` and `gabpbx` change. Sofia-SIP goes to `v2.1.2`.
+
+### Added
+
+- **A device woken by push that registers after the call was answered elsewhere is told by SIP.** A push that must
+  show a call (an iPhone's VoIP push) cannot be taken back by another push, and the device that woke late had nothing
+  to tell it the call was gone: its card ended as a missed call. Such a device, when its REGISTER comes within
+  `push_wait` of the push and another device or destination has answered, now gets once an INVITE with the Call-ID
+  its push announced, without SDP, and at once the CANCEL of that INVITE with
+  `Reason: SIP;cause=200;text="Call completed elsewhere"` (RFC 3261 §9.1, RFC 3326 §3.1). A device that answers 200
+  before the CANCEL reaches it gets the ACK and a BYE with the same Reason. Android devices keep getting the
+  `call_cancel` push; a device that did get the call's INVITE is told, as before, by the CANCEL of that INVITE.
+
+### Changed
+
+- **`busy_on_active` is now `busy_on_busy`**, in `sofia.conf` (`[general]` and per peer) and as a realtime column,
+  where an integer `1`/`0` is read as well as `yes`/`no`. `busy_on_active` is still read the same, so no
+  configuration has to change. What follows the name: `SIPPEER(<peer>,busy_on_busy)` (the old name still answers),
+  the `BusyOnBusy:` header of the AMI `SIPshowpeer` (it was `BusyOnActive:`) and the «Busy on busy» line of
+  `sip show peer`.
+
+### Fixed
+
+- **`busy_on_busy` refused the first call.** With the option on, a call to an account with one registered device was
+  refused although the device was idle: the call being placed is counted on its contact before the check, and the
+  check counted it. It is no longer counted.
+- **The busy of `busy_on_busy` reached the caller as 603.** The call was ended with no hangup cause. The cause is now
+  17 (user busy) and the caller gets 486 Busy Here.
+- **Android devices were told `answered_elsewhere` before anybody answered.** When a call waiting for a push was
+  delivered to the one device that registered, the other pushed Android devices got their `call_cancel` push with
+  `answered_elsewhere` at that moment, while the call was only ringing. They are now told at the outcome of that
+  call: `answered_elsewhere` when it is answered, `cancelled` when the caller hangs up.
+- **The INVITE of each branch of a call to several devices said `Remote-Party-ID ;party=called`.** With
+  `sendrpid=rpid`, a call to an account with two or more registered contacts described the caller as the called
+  party; a call to one contact already said `;party=calling`. Every branch now says `;party=calling`.
+- **Realtime SQL longer than 1024 bytes was cut.** The PostgreSQL realtime driver copied each command into a
+  1024-byte buffer: a longer INSERT or UPDATE reached the database cut and failed. The command is sent whole.
+- **Opus encoded from audio that carries a delivery time advanced 912 RTP ticks per 20 ms instead of 960.**
+  `ast_samp2tv()` was exact up to 32 kHz only: at 48 kHz, 960 samples counted 19.92 ms. It is now exact at every rate.
+- **`cdr_manager` could block every later module reload.** `manager_log()` returned with its read lock held when it
+  could not allocate its dummy channel. Inherited from upstream.
+- **Build:** `menuselect-deps.in` lacked the `USRSCTP` line of the optional usrsctp detection.
+
+### Sofia-SIP 2.1.2
+
+The packages carry Sofia-SIP `v2.1.2`, and a build from source should use it. It fixes the WebSocket reader (WS and
+WSS) and the use of the OpenSSL error queue (WSS and TLS): with 2.1.1 and before, the close of one client's
+connection could make the server drop another client's connection and lose its SIP message, which on a server with
+WebRTC clients looks like random disconnections. Details in the
+[Sofia-SIP 2.1.2 release](https://github.com/garacil/sofia-sip/releases/tag/v2.1.2).
+
+### Upgrading
+
+Install Sofia-SIP `v2.1.2`, replace `chan_sofia.so`, `res_config_pgsql.so`, `cdr_manager.so` and `gabpbx`, and
+restart. A program that reads `BusyOnActive:` from `SIPshowpeer` must read `BusyOnBusy:`.
+
 ## 1.9.40 — the Opus that gabpbx encodes keeps its RTP timing
 
 `codec_opus.so` and `res_config_pgsql.so` change; `gabpbx` only in its version number. Sofia-SIP stays at `v2.1.1`.
