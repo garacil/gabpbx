@@ -8971,9 +8971,33 @@ static int sofia_header_name_in(const char *buf, const char *line)
 	return 0;
 }
 
+/* Whether the channel holds the variable "<name>@<peername>" with a value: the header of that name meant for one
+ * peer (see sofia_build_addheader_str). The caller holds the channel lock. */
+static int sofia_addheader_has_scoped(struct ast_channel *chan, const char *name, const char *peername)
+{
+	struct ast_var_t *v;
+	size_t len = strlen(name);
+
+	AST_LIST_TRAVERSE(&chan->varshead, v, entries) {
+		const char *n = ast_var_name(v);
+
+		if (!strncasecmp(n, name, len) && n[len] == '@' && !strcasecmp(n + len + 1, peername)
+		    && !ast_strlen_zero(ast_var_value(v))) {
+			return 1;
+		}
+	}
+	return 0;
+}
+
 /* Concatenate the channel's __SIPADDHEADER* vars into out_buf as CRLF-separated
- * header lines for SIPTAG_HEADER_STR. Returns 1 if any were added, else 0. */
-static int sofia_build_addheader_str(struct ast_channel *chan, char *out_buf, size_t out_len)
+ * header lines for SIPTAG_HEADER_STR. Returns 1 if any were added, else 0.
+ *
+ * A header for ONE peer of a call that rings several: a variable whose name ends in "@<peer name>"
+ * (__SIPADDHEADERxx@<peer>) goes only on the INVITE to that peer, and there it takes the place of the variable of
+ * the same name without the "@" part (__SIPADDHEADERxx), which goes to every other peer. A Dial of several accounts
+ * and a queue inherit one set of variables to all their legs, so this is how one called telephone gets a header
+ * (an Alert-Info) the others do not get, or a different one. peername NULL: only the variables for every peer. */
+static int sofia_build_addheader_str(struct ast_channel *chan, const char *peername, char *out_buf, size_t out_len)
 {
 	struct ast_var_t *current;
 	int found = 0;
@@ -8987,8 +9011,17 @@ static int sofia_build_addheader_str(struct ast_channel *chan, char *out_buf, si
 	AST_LIST_TRAVERSE(&chan->varshead, current, entries) {
 		const char *name = ast_var_name(current);
 		const char *value = ast_var_value(current);
+		const char *scope;
+
 		if (strncasecmp(name, "SIPADDHEADER", 12) != 0 || ast_strlen_zero(value)) {
 			continue;
+		}
+		if ((scope = strchr(name + 12, '@'))) {
+			if (ast_strlen_zero(peername) || strcasecmp(scope + 1, peername)) {
+				continue;	/* for another peer */
+			}
+		} else if (!ast_strlen_zero(peername) && sofia_addheader_has_scoped(chan, name, peername)) {
+			continue;	/* this peer has its own */
 		}
 		/* Emit only the first line — an embedded CR/LF would make the whole
 		 * SIPTAG_HEADER_STR unparseable (sofia rejects the entire INVITE) and is a
@@ -9136,7 +9169,7 @@ int sofia_post_invite(struct sofia_pvt *pvt, struct ast_channel *ast, const char
 	pvt->state = SOFIA_DIALOG_STATE_TRYING;
 	ast_mutex_unlock(&pvt->lock);
 
-	has_addheaders = sofia_build_addheader_str(ast, addheader_buf, sizeof(addheader_buf));
+	has_addheaders = sofia_build_addheader_str(ast, pvt->peername, addheader_buf, sizeof(addheader_buf));
 
 	/* senduniqueid: the call's uniqueid (sofia_take_uniqueid_header), unless the dialplan already gave this INVITE a
 	 * header of that name with SIPAddHeader: then that one goes, alone. */
@@ -9425,10 +9458,20 @@ static int sofia_fork_dial_one(struct sofia_pvt *pvt, struct sofia_fork *fork,
 			char rpid_buf[512];
 			char diversion_buf[512];
 			char uniqueid_hdr[SOFIA_UNIQUEID_HEADER_LEN + 160];
+			char addheader_buf[2048];
+			int has_addheaders;
 
 			/* senduniqueid: the master's line. sofia_take_uniqueid_header wrote it once, before the channel was
 			 * called, and nothing writes it again: read without taking a lock the callers may already order. */
 			ast_copy_string(uniqueid_hdr, S_OR(pvt->uniqueid_hdr, ""), sizeof(uniqueid_hdr));
+			/* The headers the dialplan added (SIPAddHeader, a peer's header=, a header for this peer alone): every
+			 * branch carries what the INVITE to a single contact carries (sofia_post_invite). They used to be left
+			 * out here, so an account registered from two devices never got them. The master's channel, locked by
+			 * the caller. */
+			has_addheaders = sofia_build_addheader_str(pvt->owner, pvt->peername, addheader_buf, sizeof(addheader_buf));
+			if (uniqueid_hdr[0] && has_addheaders && sofia_header_name_in(addheader_buf, uniqueid_hdr)) {
+				uniqueid_hdr[0] = '\0';	/* the dialplan gave its own header of that name: that one goes, alone */
+			}
 			/* reload-UAF: the identity builders read freeable peer
 			 * stringfields freed under peer->lock; all are pure formatting,
 			 * so hold child->peer->lock across the block. LOCK ORDER channel
@@ -9502,6 +9545,7 @@ static int sofia_fork_dial_one(struct sofia_pvt *pvt, struct sofia_fork *fork,
 					 * (nta.c:5088-5150). Empty on every normal call -> tag inert. */
 					TAG_IF(pvt->sip_callid[0], SIPTAG_CALL_ID_STR(pvt->sip_callid)),
 					SIPTAG_CONTACT_STR(contact_buf),
+					TAG_IF(has_addheaders, SIPTAG_HEADER_STR(addheader_buf)),
 					TAG_IF(uniqueid_hdr[0], SIPTAG_HEADER_STR(uniqueid_hdr)),	/* senduniqueid: every branch, the master's line */
 					TAG_IF(rpid_buf[0], SIPTAG_HEADER_STR(rpid_buf)),
 					TAG_IF(diversion_buf[0], SIPTAG_HEADER_STR(diversion_buf)),
@@ -9522,6 +9566,7 @@ static int sofia_fork_dial_one(struct sofia_pvt *pvt, struct sofia_fork *fork,
 					 * (nta.c:5088-5150). Empty on every normal call -> tag inert. */
 					TAG_IF(pvt->sip_callid[0], SIPTAG_CALL_ID_STR(pvt->sip_callid)),
 					SIPTAG_CONTACT_STR(contact_buf),
+					TAG_IF(has_addheaders, SIPTAG_HEADER_STR(addheader_buf)),
 					TAG_IF(uniqueid_hdr[0], SIPTAG_HEADER_STR(uniqueid_hdr)),	/* senduniqueid: every branch, the master's line */
 					TAG_IF(rpid_buf[0], SIPTAG_HEADER_STR(rpid_buf)),
 					TAG_IF(diversion_buf[0], SIPTAG_HEADER_STR(diversion_buf)),
